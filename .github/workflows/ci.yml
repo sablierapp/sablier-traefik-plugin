@@ -33,3 +33,13 @@ jobs:
 
     - name: Test
       run: make test
+  e2e:
+    name: Integration (Docker Compose)
+    runs-on: ubuntu-latest
+    steps:
+
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Load the plugin in Traefik
+      run: make test-e2e
