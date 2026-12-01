@@ -5,6 +5,10 @@ bannerPath: ./assets/banner.png
 
 import: github.com/sablierapp/sablier-traefik-plugin
 
+# Run on Yaegi v2, the interpreter of Traefik v3.8 and later, whatever the
+# experimental.defaultRuntimeVersion option. The plugin requires Traefik v3.8.
+runtimeVersion: v2
+
 summary: "Start your containers on demand, shut them down automatically when there's no activity. Docker, Docker Swarm Mode and Kubernetes compatible."
 
 testData:

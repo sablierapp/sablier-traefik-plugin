@@ -50,7 +50,14 @@ Or using CLI arguments:
 ```
 <!-- x-release-please-end -->
 
+### Yaegi v2
+
+The plugin runs on [Yaegi v2](https://traefik.io/blog/yaegi-v2-traefik-plugins-that-behave-like-compiled-go), the plugin interpreter of Traefik v3.8. Its manifest sets `runtimeVersion: v2`, so Traefik uses Yaegi v2 whatever the `experimental.defaultRuntimeVersion` option. Nothing needs to be configured.
+
 ## Prerequisites
+
+> [!IMPORTANT]
+> The plugin requires **Traefik v3.8 or higher**. Use the plugin v1.5.1 with older Traefik versions.
 
 > [!IMPORTANT]
 > You must have a reachable instance of [Sablier](https://github.com/sablierapp/sablier) from [Traefik](https://github.com/traefik/traefik).
@@ -260,13 +267,12 @@ sablier:
 
 Enable the Swarm provider with empty services support:
 
-<!-- x-release-please-start-version -->
 ```yaml
 traefik:
-  image: traefik:v1.5.1
+  image: traefik:v3.8.0
   command:
     - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
-    - --experimental.plugins.sablier.version=v1.5.1
+    - --experimental.plugins.sablier.version=v1.5.1 # x-release-please-version
     - --entryPoints.http.address=:80
     - --providers.swarm=true
     - --providers.swarm.refreshSeconds=1
@@ -276,7 +282,6 @@ traefik:
   volumes:
     - '/var/run/docker.sock:/var/run/docker.sock'
 ```
-<!-- x-release-please-end -->
 
 **3. Configure Your Service Labels**
 
