@@ -143,11 +143,7 @@ func sharedTransport(opts transportOptions) *http.Transport {
 	// as they do with the blocking strategy.
 	if opts.dialTimeout > 0 {
 		dialer := &net.Dialer{Timeout: opts.dialTimeout, KeepAlive: 30 * time.Second}
-		// A closure rather than the method value dialer.DialContext: Yaegi, which Traefik uses
-		// to run plugins, gives that method value the wrong type and the plugin fails to load.
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, addr)
-		}
+		transport.DialContext = dialer.DialContext
 	}
 
 	sharedTransports[opts] = transport
