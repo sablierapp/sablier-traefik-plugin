@@ -206,6 +206,13 @@ func TestEvents(t *testing.T) {
 			t.Errorf("event = %+v, want ready", e)
 		}
 		expectEnd(t, events)
+
+		// The stream ends at once: read it whole for the retry field.
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.sablier/events", nil))
+		if !strings.HasPrefix(rec.Body.String(), "retry: 3000\n\n") {
+			t.Errorf("stream starts with %q, want the retry field in milliseconds", rec.Body.String())
+		}
 	})
 
 	t.Run("instances only with showDetails, without the details of the providers", func(t *testing.T) {

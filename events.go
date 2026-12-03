@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/sablierapp/sablier/client"
 )
@@ -18,9 +19,9 @@ import (
 // whatever the rule of that router.
 const eventsPathSuffix = "/.sablier/events"
 
-// eventsRetryMillis is how long a browser waits before it reconnects to the
-// events endpoint after the stream ends without the session being ready.
-const eventsRetryMillis = 3000
+// eventsRetry is how long a browser waits before it reconnects to the events
+// endpoint after the stream ends without the session being ready.
+const eventsRetry = 3 * time.Second
 
 // sessionStatus is the data of a status event.
 type sessionStatus struct {
@@ -81,7 +82,8 @@ func (sm *SablierMiddleware) serveEvents(rw http.ResponseWriter, req *http.Reque
 	rw.Header().Set("X-Accel-Buffering", "no")
 	rw.WriteHeader(http.StatusOK)
 	controller := http.NewResponseController(rw)
-	if _, err := fmt.Fprintf(rw, "retry: %d\n\n", eventsRetryMillis); err != nil {
+	// The retry field is in milliseconds.
+	if _, err := fmt.Fprintf(rw, "retry: %d\n\n", eventsRetry.Milliseconds()); err != nil {
 		return
 	}
 	_ = controller.Flush()
