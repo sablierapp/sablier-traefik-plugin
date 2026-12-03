@@ -477,10 +477,11 @@ func TestSablierMiddleware_DialTimeout(t *testing.T) {
 		}
 	})
 
-	t.Run("uses the default transport when unset", func(t *testing.T) {
-		sm := newMiddleware(t, "http://sablier:10000", "", false, nil)
-		if sm.client.Transport != nil {
-			t.Errorf("expected the default transport, got %T", sm.client.Transport)
+	t.Run("shares one transport when unset", func(t *testing.T) {
+		a := newMiddleware(t, "http://sablier:10000", "", false, nil)
+		b := newMiddleware(t, "http://sablier:10000", "", false, nil)
+		if a.client.Transport == nil || a.client.Transport != b.client.Transport {
+			t.Error("expected middlewares without dialTimeout to share a transport")
 		}
 	})
 
@@ -498,6 +499,7 @@ func TestSablierMiddleware_DialTimeout(t *testing.T) {
 
 	t.Run("fails after the dial timeout when Sablier does not answer", func(t *testing.T) {
 		// 192.0.2.1 is reserved for documentation (RFC 5737) and not routed, so the SYN gets no answer.
+		logs := captureErrorLog(t)
 		sm := newMiddleware(t, "http://192.0.2.1:10000", "200ms", false, nil)
 
 		w := httptest.NewRecorder()
@@ -505,8 +507,9 @@ func TestSablierMiddleware_DialTimeout(t *testing.T) {
 		sm.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/my-nginx", nil))
 		elapsed := time.Since(start)
 
-		if !strings.Contains(w.Body.String(), "i/o timeout") {
-			t.Skipf("192.0.2.1 does not drop packets in this environment: %s", w.Body.String())
+		// The error goes to the log, not to the client.
+		if !strings.Contains(logs.String(), "i/o timeout") {
+			t.Skipf("192.0.2.1 does not drop packets in this environment: %s", logs.String())
 		}
 		if w.Code != http.StatusInternalServerError {
 			t.Errorf("expected status %d, got %d", http.StatusInternalServerError, w.Code)

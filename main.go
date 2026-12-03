@@ -68,10 +68,8 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
-	transportOpts := transportOptions{dialTimeout: dialTimeout}
-	httpClient := &http.Client{}
-	if transportOpts != (transportOptions{}) {
-		httpClient.Transport = sharedTransport(transportOpts)
+	httpClient := &http.Client{
+		Transport: sharedTransport(transportOptions{dialTimeout: dialTimeout}),
 	}
 
 	sablier, err := client.New(config.SablierURL,
