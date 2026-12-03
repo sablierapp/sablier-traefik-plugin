@@ -30,8 +30,7 @@ func newAutoSablier(t *testing.T, status string) *autoSablier {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("waiting page"))
 	}))
-	// A closure rather than the method value s.server.Close, which Yaegi mistypes.
-	t.Cleanup(func() { s.server.Close() })
+	t.Cleanup(s.server.Close)
 	return s
 }
 

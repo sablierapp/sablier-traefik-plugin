@@ -1,7 +1,7 @@
 services:
   traefik:
     # Support for non running containers was added in v3.6.0 (https://github.com/traefik/traefik/pull/10645)
-    image: traefik:v3.7.1
+    image: traefik:v3.8.0
     command:
       # Uncomment the following lines to use the released version of the plugin
       # - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin

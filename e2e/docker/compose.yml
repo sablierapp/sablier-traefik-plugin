@@ -1,0 +1,59 @@
+# Integration test: Traefik loads the plugin from this repository and routes
+# requests to containers that Sablier starts on demand. Run it with run.sh.
+name: sablier-traefik-plugin-e2e
+
+services:
+  traefik:
+    image: ${TRAEFIK_IMAGE:-traefik:v3.8.0}
+    command:
+      # Debug logs show which Yaegi version loads the plugin.
+      - --log.level=DEBUG
+      - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
+      - --entryPoints.http.address=:80
+      - --providers.docker=true
+      - --providers.docker.exposedByDefault=false
+    ports:
+      - "8080:80"
+    volumes:
+      - '/var/run/docker.sock:/var/run/docker.sock:ro'
+      - '../..:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro'
+
+  sablier:
+    image: sablierapp/sablier:1.22.0
+    command:
+      - start
+      - --provider.name=docker
+      - --logging.level=debug
+    volumes:
+      - '/var/run/docker.sock:/var/run/docker.sock'
+
+  dynamic:
+    image: traefik/whoami:v1.12.0
+    labels:
+      - sablier.enable=true
+      - sablier.group=dynamic
+      - traefik.enable=true
+      - traefik.docker.allownonrunning=true
+      - traefik.http.routers.dynamic.rule=PathPrefix(`/dynamic`)
+      - traefik.http.routers.dynamic.middlewares=dynamic
+      - traefik.http.services.dynamic.loadbalancer.server.port=80
+      - traefik.http.middlewares.dynamic.plugin.sablier.sablierUrl=http://sablier:10000
+      - traefik.http.middlewares.dynamic.plugin.sablier.group=dynamic
+      - traefik.http.middlewares.dynamic.plugin.sablier.sessionDuration=1m
+      - traefik.http.middlewares.dynamic.plugin.sablier.dynamic.displayName=Dynamic E2E
+      - traefik.http.middlewares.dynamic.plugin.sablier.dynamic.refreshFrequency=1s
+
+  blocking:
+    image: traefik/whoami:v1.12.0
+    labels:
+      - sablier.enable=true
+      - sablier.group=blocking
+      - traefik.enable=true
+      - traefik.docker.allownonrunning=true
+      - traefik.http.routers.blocking.rule=PathPrefix(`/blocking`)
+      - traefik.http.routers.blocking.middlewares=blocking
+      - traefik.http.services.blocking.loadbalancer.server.port=80
+      - traefik.http.middlewares.blocking.plugin.sablier.sablierUrl=http://sablier:10000
+      - traefik.http.middlewares.blocking.plugin.sablier.group=blocking
+      - traefik.http.middlewares.blocking.plugin.sablier.sessionDuration=1m
+      - traefik.http.middlewares.blocking.plugin.sablier.blocking.timeout=60s

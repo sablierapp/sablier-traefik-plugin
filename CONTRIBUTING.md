@@ -30,7 +30,7 @@ You can use this to load the plugin.
 ```yaml
 services:
   traefik:
-    image: traefik:3.6.0
+    image: traefik:v3.8.0
     command:
       - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
       - --entryPoints.http.address=:80
