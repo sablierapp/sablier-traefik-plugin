@@ -19,15 +19,19 @@ const (
 	blockingStrategy
 )
 
-// startSession asks Sablier for a session with the given strategy. The client
-// reads the response to the end, so its connection goes back to the pool for
-// the next request. The error is only for failures to get a response; an
-// error answer from Sablier is a Response.
+// startSession asks Sablier for a session with the given strategy, sharing
+// the call with the other requests of the middleware that ask at the same
+// time (see sharedCalls). The client reads the response to the end, so its
+// connection goes back to the pool for the next request. The error is only
+// for failures to get a response, or ctx's error when the request goes away;
+// an error answer from Sablier is a Response.
 func (sm *SablierMiddleware) startSession(ctx context.Context, s strategy) (*client.Response, error) {
-	if s == blockingStrategy {
-		return sm.sablier.StartBlocking(ctx, *sm.blockingParams)
-	}
-	return sm.sablier.StartDynamic(ctx, *sm.dynamicParams)
+	return sm.calls.do(ctx, s, func(ctx context.Context) (*client.Response, error) {
+		if s == blockingStrategy {
+			return sm.sablier.StartBlocking(ctx, *sm.blockingParams)
+		}
+		return sm.sablier.StartDynamic(ctx, *sm.dynamicParams)
+	})
 }
 
 // poke renews the session with Sablier's poke endpoint, which neither waits
