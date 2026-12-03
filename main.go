@@ -33,12 +33,14 @@ type SablierMiddleware struct {
 	// dynamicParams and blockingParams are the Sablier parameters of the
 	// configured strategies. One of them is nil unless both strategies are
 	// configured (auto mode).
-	dynamicParams     *client.StartDynamicParams
-	blockingParams    *client.StartBlockingParams
-	next              http.Handler
-	failOpen          bool
-	ignoreUserAgents  []*regexp.Regexp
-	keepAliveInterval time.Duration
+	dynamicParams    *client.StartDynamicParams
+	blockingParams   *client.StartBlockingParams
+	next             http.Handler
+	failOpen         bool
+	ignoreUserAgents []*regexp.Regexp
+	// keepAlive renews the session while connections are held open; nil when
+	// keepAliveInterval is not set.
+	keepAlive *keepAlive
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
 }
@@ -84,16 +86,24 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
+	var sessionKeepAlive *keepAlive
+	if keepAliveInterval > 0 {
+		pokeParams := *config.pokeParams()
+		sessionKeepAlive = newKeepAlive(keepAliveInterval, func(ctx context.Context) {
+			_, _ = sablier.StartPoke(ctx, pokeParams)
+		})
+	}
+
 	return &SablierMiddleware{
-		dynamicParams:     dynamicParams,
-		blockingParams:    blockingParams,
-		client:            httpClient,
-		sablier:           sablier,
-		next:              next,
-		failOpen:          config.FailOpen,
-		ignoreUserAgents:  ignoreUserAgents,
-		keepAliveInterval: keepAliveInterval,
-		redirectDelay:     noBackendRedirectDelay,
+		dynamicParams:    dynamicParams,
+		blockingParams:   blockingParams,
+		client:           httpClient,
+		sablier:          sablier,
+		next:             next,
+		failOpen:         config.FailOpen,
+		ignoreUserAgents: ignoreUserAgents,
+		keepAlive:        sessionKeepAlive,
+		redirectDelay:    noBackendRedirectDelay,
 	}, nil
 }
 
@@ -119,11 +129,12 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		return
 	}
 
-	if sm.keepAliveInterval > 0 {
-		go sm.keepAlive(req.Context(), blocking)
-	}
-
-	if sm.serveBackend(rw, req) {
+	// The backend may hold the connection open (SSE, WebSocket): serveBackend
+	// returns when it closes, and keepAlive renews the session until then.
+	release := sm.keepAlive.hold()
+	served := sm.serveBackend(rw, req)
+	release()
+	if served {
 		return
 	}
 

@@ -4,30 +4,9 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/sablierapp/sablier/client"
 )
-
-// keepAlive periodically sends requests to Sablier to renew the session while a
-// long-lived connection (SSE, WebSocket, long-polling) is held open. It stops
-// as soon as ctx is done, i.e. when the client disconnects.
-//
-// With the Docker provider, Sablier's activity tracking is recommended
-// instead: it renews the session from the container's own traffic
-// (https://sablierapp.dev/features/activity/).
-func (sm *SablierMiddleware) keepAlive(ctx context.Context, blocking bool) {
-	ticker := time.NewTicker(sm.keepAliveInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_, _ = sm.startSession(context.Background(), blocking)
-		}
-	}
-}
 
 // startSession asks Sablier for a session with the blocking or the dynamic
 // strategy. The client reads the response to the end, so its connection goes
