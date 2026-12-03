@@ -57,3 +57,31 @@ services:
       - traefik.http.middlewares.blocking.plugin.sablier.group=blocking
       - traefik.http.middlewares.blocking.plugin.sablier.sessionDuration=1m
       - traefik.http.middlewares.blocking.plugin.sablier.blocking.timeout=60s
+
+  # Streams Server-Sent Events on /sse: one event per second, each flushed.
+  # The routers match on the Host header so that the path reaches mimic as is.
+  stream:
+    image: sablierapp/mimic:v0.3.3
+    command:
+      # Serve as soon as the container starts (the default waits 2s).
+      - -running-after=0s
+    labels:
+      - sablier.enable=true
+      - sablier.group=stream
+      - traefik.enable=true
+      - traefik.docker.allownonrunning=true
+      - traefik.http.services.stream.loadbalancer.server.port=80
+      - traefik.http.routers.stream-blocking.rule=Host(`stream-blocking.localhost`)
+      - traefik.http.routers.stream-blocking.middlewares=stream-blocking
+      - traefik.http.routers.stream-blocking.service=stream
+      - traefik.http.routers.stream-dynamic.rule=Host(`stream-dynamic.localhost`)
+      - traefik.http.routers.stream-dynamic.middlewares=stream-dynamic
+      - traefik.http.routers.stream-dynamic.service=stream
+      - traefik.http.middlewares.stream-blocking.plugin.sablier.sablierUrl=http://sablier:10000
+      - traefik.http.middlewares.stream-blocking.plugin.sablier.group=stream
+      - traefik.http.middlewares.stream-blocking.plugin.sablier.sessionDuration=1m
+      - traefik.http.middlewares.stream-blocking.plugin.sablier.blocking.timeout=60s
+      - traefik.http.middlewares.stream-dynamic.plugin.sablier.sablierUrl=http://sablier:10000
+      - traefik.http.middlewares.stream-dynamic.plugin.sablier.group=stream
+      - traefik.http.middlewares.stream-dynamic.plugin.sablier.sessionDuration=1m
+      - traefik.http.middlewares.stream-dynamic.plugin.sablier.dynamic.displayName=Stream E2E
