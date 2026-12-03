@@ -5,7 +5,8 @@
 #   - the dynamic strategy serves the waiting page, then the container,
 #   - the blocking strategy waits for the container, then serves it,
 #   - Server-Sent Events reach the client as the backend flushes them, with
-#     both strategies, over HTTP/1.1 and HTTP/2 (issue #71).
+#     both strategies, over HTTP/1.1 and HTTP/2 (issue #71),
+#   - an error answer from Sablier is forwarded, and logged in Traefik's logs.
 #
 # Set TRAEFIK_IMAGE to test another Traefik image (default: traefik:v3.8.0).
 set -euo pipefail
@@ -123,5 +124,15 @@ for host in stream-blocking.localhost stream-dynamic.localhost; do
   check_stream "$host"
   check_stream "$host" --http2-prior-knowledge
 done
+
+echo "== An error answer from Sablier is forwarded and logged in Traefik's logs"
+request /missing
+[ "$code" = 404 ] || { echo "$body" >&2; fail "/missing returned $code, want Sablier's 404"; }
+deadline=$((SECONDS + 10))
+until compose logs traefik | grep -F "Sablier answered 404" | grep -qF 'sablier middleware "missing'; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "Traefik's logs do not have the plugin's error"
+  sleep 1
+done
+compose logs traefik | grep -F "Sablier answered 404" | tail -1
 
 echo "PASS"
