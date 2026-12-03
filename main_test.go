@@ -258,7 +258,7 @@ func TestSablierMiddleware_ServeHTTP(t *testing.T) {
 			fields: fields{
 				Next: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					// No httptrace callback — simulates Traefik 503 (no backend in pool),
-					// so conditonalResponseWriter.ready stays false.
+					// so the response writer never starts forwarding.
 					w.WriteHeader(http.StatusServiceUnavailable)
 				}),
 				Config: &Config{
@@ -1227,7 +1227,7 @@ func TestResponseWriter_WriteHeader_PreservesBackendSetCookie(t *testing.T) {
 
 	// The reverse proxy sent the request (httptrace fired) and copies the
 	// backend response headers onto the real writer.
-	rw.ready = true
+	rw.forwarding = true
 	rw.Header().Add("Set-Cookie", "state=abc123; Path=/; HttpOnly")
 
 	rw.WriteHeader(http.StatusFound)

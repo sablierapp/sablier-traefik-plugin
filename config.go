@@ -53,9 +53,14 @@ type BlockingConfiguration struct {
 type Config struct {
 	SablierURL string `yaml:"sablierUrl"`
 	// Deprecated: use Group instead
-	Names             string `yaml:"names"`
-	Group             string `yaml:"group"`
-	SessionDuration   string `yaml:"sessionDuration"`
+	Names           string `yaml:"names"`
+	Group           string `yaml:"group"`
+	SessionDuration string `yaml:"sessionDuration"`
+	// KeepAliveInterval is how often Sablier is asked again to renew the
+	// session while a long-lived connection (SSE, WebSocket, long-polling) is
+	// held. With the Docker provider, Sablier's activity tracking is
+	// recommended instead: it renews the session from the container's own
+	// traffic (https://sablierapp.dev/features/activity/).
 	KeepAliveInterval string `yaml:"keepAliveInterval"`
 	FailOpen          bool   `yaml:"failOpen"`
 	DialTimeout       string `yaml:"dialTimeout"`
