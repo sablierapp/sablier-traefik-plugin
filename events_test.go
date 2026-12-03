@@ -24,6 +24,9 @@ type eventsSablier struct {
 	eventsQuery string
 	// eventsStatus, when set, is the status /api/events answers with.
 	eventsStatus int
+	// holdHeaders makes /api/events send its headers with the first event
+	// only, as Sablier does.
+	holdHeaders bool
 }
 
 func newEventsSablier(t *testing.T) *eventsSablier {
@@ -35,6 +38,7 @@ func newEventsSablier(t *testing.T) *eventsSablier {
 			s.mu.Lock()
 			s.eventsQuery = r.URL.RawQuery
 			status := s.eventsStatus
+			holdHeaders := s.holdHeaders
 			s.mu.Unlock()
 			if status != 0 {
 				w.Header().Set("Content-Type", "application/problem+json")
@@ -44,7 +48,9 @@ func newEventsSablier(t *testing.T) *eventsSablier {
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			_ = http.NewResponseController(w).Flush()
+			if !holdHeaders {
+				_ = http.NewResponseController(w).Flush()
+			}
 			for {
 				select {
 				case <-s.events:
@@ -232,7 +238,42 @@ func TestEvents(t *testing.T) {
 		}
 	})
 
-	t.Run("Sablier's events unavailable: 500, logged", func(t *testing.T) {
+	t.Run("the first state does not wait for Sablier's first event", func(t *testing.T) {
+		sablier := newEventsSablier(t)
+		sablier.holdHeaders = true // as Sablier does
+		handler := newEventsMiddleware(t, sablier.server.URL, nil)
+
+		_, events := openEvents(t, handler, "/.sablier/events")
+		if e := nextEvent(t, events); e.event != "status" || e.data != `{"ready":false}` {
+			t.Errorf("first event = %+v, want status not ready", e)
+		}
+		sablier.ready.Store(true)
+		sablier.push()
+		if e := nextEvent(t, events); e.data != `{"ready":true}` {
+			t.Errorf("event = %+v, want status ready", e)
+		}
+	})
+
+	t.Run("without events, the state is asked again every eventsRecheck", func(t *testing.T) {
+		sablier := newEventsSablier(t)
+		handler := newEventsMiddleware(t, sablier.server.URL, nil)
+		handler.(*SablierMiddleware).eventsRecheck = 20 * time.Millisecond
+
+		_, events := openEvents(t, handler, "/.sablier/events")
+		if e := nextEvent(t, events); e.data != `{"ready":false}` {
+			t.Errorf("first event = %+v, want status not ready", e)
+		}
+		sablier.ready.Store(true) // no event from Sablier
+		for {
+			e := nextEvent(t, events)
+			if e.event == "ready" {
+				break
+			}
+		}
+		expectEnd(t, events)
+	})
+
+	t.Run("Sablier's events unavailable: the state, then the end, logged", func(t *testing.T) {
 		logs := captureErrorLog(t)
 		sablier := newEventsSablier(t)
 		sablier.eventsStatus = http.StatusInternalServerError
@@ -241,10 +282,11 @@ func TestEvents(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.sablier/events", nil))
 
-		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "Sablier is unreachable") {
-			t.Errorf("got %d %q, want 500 Sablier is unreachable", rec.Code, rec.Body.String())
+		// The browser reconnects after the retry delay.
+		if !strings.Contains(rec.Body.String(), "event: status") {
+			t.Errorf("got %q, want the state before the end", rec.Body.String())
 		}
-		if got := logs.String(); !strings.Contains(got, "events: cannot subscribe to Sablier's events") {
+		if got := logs.String(); !strings.Contains(got, "events: Sablier's events: cannot subscribe") {
 			t.Errorf("got log %q, want the failed subscription", got)
 		}
 	})

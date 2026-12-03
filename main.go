@@ -53,6 +53,8 @@ type SablierMiddleware struct {
 	events       bool
 	eventsParams *client.StreamInstanceEventsParams
 	showDetails  bool
+	// eventsRecheck is eventsRecheck, kept per middleware for tests.
+	eventsRecheck time.Duration
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
 	// logf logs an error of the middleware in Traefik's logs (see newLogf).
@@ -108,6 +110,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		events:           config.Events,
 		eventsParams:     config.eventsParams(),
 		showDetails:      config.Dynamic != nil && config.Dynamic.ShowDetails != nil && *config.Dynamic.ShowDetails,
+		eventsRecheck:    eventsRecheck,
 	}
 
 	if keepAliveInterval > 0 {

@@ -169,7 +169,7 @@ event: ready
 data: {}
 ```
 
-- The stream sends the state when it opens, then again each time Sablier reports a change of the middleware's instances, until the session is ready: it then sends `ready` and ends. The page can reload on `ready`.
+- The stream sends the state when it opens, then again each time Sablier reports a change of the middleware's instances, and at least every 15 seconds, until the session is ready: it then sends `ready` and ends. The page can reload on `ready`.
 - Opening the stream starts the session, or renews it, as a request to the waiting page does.
 - `instances` is only sent with `dynamic.showDetails: true`, as on the waiting page. Nothing else of Sablier's instance details reaches the browser.
 - When the stream ends before the session is ready, the browser reconnects after 3 seconds.
