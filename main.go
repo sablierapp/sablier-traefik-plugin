@@ -177,6 +177,8 @@ func compileIgnoreUserAgents(patterns []string) ([]*regexp.Regexp, error) {
 	return compiled, nil
 }
 
+// ServeHTTP asks Sablier for a session, then serves the backend once Sablier
+// says it is ready. Each outcome returns as soon as it is known.
 func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	if sm.matchesIgnoredUserAgent(req.Header.Get("User-Agent")) {
 		rw.WriteHeader(http.StatusOK)
@@ -185,85 +187,97 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 	}
 
 	blocking := sm.pickStrategy(req)
-
 	resp, err := sm.startSession(req.Context(), blocking)
 	if err != nil {
-		if errors.Is(req.Context().Err(), context.Canceled) {
-			// The client went away while Sablier was being asked: nobody reads
-			// this response. Report it as Traefik does for a request the client
-			// closed, not as a server error that would count against Sablier.
-			rw.WriteHeader(statusClientClosedRequest)
-			return
-		}
-		if sm.failOpen {
-			sm.next.ServeHTTP(rw, req)
-			return
-		}
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		sm.sablierUnreachable(rw, req, err)
 		return
 	}
 
-	conditonalResponseWriter := newResponseWriter(rw)
-
-	useRedirect := false
-
-	if resp.Ready() {
-		// Check if the backend already received request data
-		if sm.keepAliveInterval > 0 {
-			go sm.keepAlive(req.Context(), blocking)
-		}
-		trace := &httptrace.ClientTrace{
-			GetConn: func(hostPort string) {
-				conditonalResponseWriter.connecting = true
-			},
-			WroteHeaders: func() {
-				conditonalResponseWriter.ready = true
-			},
-			WroteRequest: func(info httptrace.WroteRequestInfo) {
-				conditonalResponseWriter.ready = true
-			},
-		}
-		newCtx := httptrace.WithClientTrace(req.Context(), trace)
-		sm.next.ServeHTTP(conditonalResponseWriter, req.WithContext(newCtx))
-		// there is no way to make blocking work in traefik without redirect so let's make it default
-		useRedirect = blocking
+	// Not ready: the waiting page, the blocking timeout, or an error from Sablier.
+	if !resp.Ready() {
+		writeSablierResponse(rw, resp)
+		return
 	}
 
-	if useRedirect && !conditonalResponseWriter.ready && !sm.waitBeforeRedirect(req.Context()) {
+	if sm.keepAliveInterval > 0 {
+		go sm.keepAlive(req.Context(), blocking)
+	}
+
+	if sm.serveBackend(rw, req) {
+		return
+	}
+
+	// Sablier says ready, but Traefik has no backend server for this request
+	// yet. The dynamic page refreshes until it has one.
+	if !blocking {
+		writeSablierResponse(rw, resp)
+		return
+	}
+
+	// A blocking request cannot wait in place: Traefik serves it with the
+	// configuration it had when it arrived, so only a new request can reach
+	// the new server.
+	if !sm.waitBeforeRedirect(req.Context()) {
 		// The client went away while waiting: nobody reads the redirect.
 		rw.WriteHeader(statusClientClosedRequest)
 		return
 	}
+	redirectToSelf(rw, req)
+}
 
-	if !conditonalResponseWriter.ready {
-		conditonalResponseWriter.ready = true
-		// Prevent browsers and proxies from caching the waiting page or redirect.
-		// Without this, a cached 200 or 3xx response would keep being served even
-		// after the container is ready, causing the stuck-page bug (issue #28) and
-		// the stale-redirect bug (issue #30).
-		conditonalResponseWriter.Header().Set("Cache-Control", "no-store")
-		if useRedirect {
-			conditonalResponseWriter.Header().Set("Location", req.URL.String())
-
-			status := http.StatusFound
-			if req.Method != http.MethodGet {
-				status = http.StatusTemporaryRedirect
-			}
-
-			conditonalResponseWriter.WriteHeader(status)
-			_, err := conditonalResponseWriter.Write([]byte(http.StatusText(status)))
-			if err != nil {
-				http.Error(conditonalResponseWriter, err.Error(), http.StatusInternalServerError)
-			}
-		} else {
-			conditonalResponseWriter.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-			conditonalResponseWriter.WriteHeader(resp.StatusCode)
-			_, err := conditonalResponseWriter.Write(resp.Body)
-			if err != nil {
-				http.Error(conditonalResponseWriter, err.Error(), http.StatusInternalServerError)
-			}
-		}
+// sablierUnreachable answers a request for which Sablier gave no response.
+func (sm *SablierMiddleware) sablierUnreachable(rw http.ResponseWriter, req *http.Request, err error) {
+	switch {
+	case errors.Is(req.Context().Err(), context.Canceled):
+		// The client went away while Sablier was being asked: nobody reads
+		// this response. Report it as Traefik does for a request the client
+		// closed, not as a server error that would count against Sablier.
+		rw.WriteHeader(statusClientClosedRequest)
+	case sm.failOpen:
+		sm.next.ServeHTTP(rw, req)
+	default:
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// serveBackend passes req to the next handler and reports whether it reached
+// a backend server. When it did not, nothing was written to rw (see
+// responseWriter).
+func (sm *SablierMiddleware) serveBackend(rw http.ResponseWriter, req *http.Request) bool {
+	w := newResponseWriter(rw)
+	sm.next.ServeHTTP(w, req.WithContext(w.withTrace(req.Context())))
+	return w.forwarding
+}
+
+// writeSablierResponse forwards Sablier's answer: its status, Content-Type
+// and body.
+func writeSablierResponse(rw http.ResponseWriter, resp *client.Response) {
+	preventCaching(rw)
+	rw.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	rw.WriteHeader(resp.StatusCode)
+	_, _ = rw.Write(resp.Body)
+}
+
+// redirectToSelf redirects the client to the URL it asked for, so that its
+// next request reaches the backend server Traefik has loaded since.
+func redirectToSelf(rw http.ResponseWriter, req *http.Request) {
+	status := http.StatusFound
+	if req.Method != http.MethodGet {
+		// 307 keeps the method and the body.
+		status = http.StatusTemporaryRedirect
+	}
+
+	preventCaching(rw)
+	rw.Header().Set("Location", req.URL.String())
+	rw.WriteHeader(status)
+	_, _ = rw.Write([]byte(http.StatusText(status)))
+}
+
+// preventCaching keeps browsers and proxies from caching the waiting page or a
+// redirect. A cached 200 or 3xx would keep being served after the container is
+// ready: the stuck-page bug (issue #28) and the stale-redirect bug (issue #30).
+func preventCaching(rw http.ResponseWriter) {
+	rw.Header().Set("Cache-Control", "no-store")
 }
 
 // waitBeforeRedirect waits redirectDelay, so that Traefik has a chance to load
@@ -283,17 +297,26 @@ func (sm *SablierMiddleware) waitBeforeRedirect(ctx context.Context) bool {
 	}
 }
 
-func newResponseWriter(rw http.ResponseWriter) *responseWriter {
-	return &responseWriter{
-		responseWriter: rw,
-		headers:        make(http.Header),
-	}
-}
-
+// responseWriter is the writer the next handler gets once Sablier says the
+// session is ready. It tells whether the request reached a backend server, and
+// lets the middleware answer itself when it did not.
+//
+// It has two states:
+//   - Until the response goes to the client, it holds the headers back, and
+//     drops the errors Traefik answers with when it has no backend server yet
+//     (see noBackendYet). Nothing reaches the client in this state.
+//   - Once forwarding, it is transparent: Header, Write, Flush and Hijack go
+//     straight to the client's writer, and nothing is buffered, so streamed
+//     responses (Server-Sent Events) reach the client as they are flushed.
+//
+// It starts forwarding when the proxy sends the request to a backend server
+// (see withTrace), or when the next handler writes anything but a no-backend
+// error.
 type responseWriter struct {
 	responseWriter http.ResponseWriter
 	headers        http.Header
-	ready          bool
+	// forwarding is set once the response goes to the client.
+	forwarding bool
 	// connecting is set once the proxy tries to connect to a backend server.
 	connecting bool
 	// discarded is set once WriteHeader drops an error response produced
@@ -302,15 +325,33 @@ type responseWriter struct {
 	discarded bool
 }
 
+func newResponseWriter(rw http.ResponseWriter) *responseWriter {
+	return &responseWriter{
+		responseWriter: rw,
+		headers:        make(http.Header),
+	}
+}
+
+// withTrace returns ctx with the httptrace hooks that tell the writer when the
+// proxy connects to a backend server and sends it the request.
+func (r *responseWriter) withTrace(ctx context.Context) context.Context {
+	sent := func() { r.forwarding = true }
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn:      func(string) { r.connecting = true },
+		WroteHeaders: sent,
+		WroteRequest: func(httptrace.WroteRequestInfo) { sent() },
+	})
+}
+
 func (r *responseWriter) Header() http.Header {
-	if r.ready {
+	if r.forwarding {
 		return r.responseWriter.Header()
 	}
 	return r.headers
 }
 
 func (r *responseWriter) Write(buf []byte) (int, error) {
-	if !r.ready {
+	if !r.forwarding {
 		if r.discarded {
 			// Body of an error response dropped by WriteHeader.
 			return len(buf), nil
@@ -325,10 +366,10 @@ func (r *responseWriter) Write(buf []byte) (int, error) {
 }
 
 func (r *responseWriter) WriteHeader(code int) {
-	if !r.ready && r.noBackendYet(code) {
-		// r.ready is still false, so the request never reached a backend server
-		// and this error was produced inside Traefik because there is no backend
-		// server to forward the request to yet (see noBackendYet).
+	if !r.forwarding && r.noBackendYet(code) {
+		// The request never reached a backend server: this error was produced
+		// inside Traefik because there is no backend server to forward the
+		// request to yet (see noBackendYet).
 		//
 		// The whole error response is discarded: its body is dropped by Write
 		// and its status is never forwarded, so the headers it wrote must be
@@ -336,8 +377,8 @@ func (r *responseWriter) WriteHeader(code int) {
 		// service has no available server — writes "Content-Type: text/plain;
 		// charset=utf-8" and "X-Content-Type-Options: nosniff" into the
 		// buffered headers; left in place, they would leak into the waiting
-		// page on the final flush and override its text/html Content-Type
-		// (the page then renders as plain text).
+		// page and override its text/html Content-Type (the page then renders
+		// as plain text).
 		r.headers = make(http.Header)
 		r.discarded = true
 		return
@@ -347,7 +388,7 @@ func (r *responseWriter) WriteHeader(code int) {
 	// must reach the client. This is critical for streaming protocols (SSE,
 	// WebSocket handshake) where Traefik may call WriteHeader(200) and then
 	// stream the body without the httptrace WroteHeaders callback firing.
-	r.ready = true
+	r.forwarding = true
 
 	headers := r.responseWriter.Header()
 	for header, value := range r.headers {
@@ -390,17 +431,17 @@ func (r *responseWriter) noBackendYet(code int) bool {
 }
 
 func (r *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := r.responseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("%T is not a http.Hijacker", r.responseWriter)
-	}
-	return hijacker.Hijack()
+	return http.NewResponseController(r.responseWriter).Hijack()
 }
 
+// Flush sends what the backend wrote so far to the client. Before forwarding,
+// there is nothing to send, and flushing the client's writer would commit a
+// 200 that the middleware may still need to replace.
 func (r *responseWriter) Flush() {
-	if flusher, ok := r.responseWriter.(http.Flusher); ok {
-		flusher.Flush()
+	if !r.forwarding {
+		return
 	}
+	_ = http.NewResponseController(r.responseWriter).Flush()
 }
 
 // matchesIgnoredUserAgent reports whether ua matches any of the compiled
