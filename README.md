@@ -248,7 +248,7 @@ whoami:
 ](https://github.com/traefik/traefik/issues/12196)**
 
 > [!TIP]
-> For a complete working example, see the [Docker Swarm E2E test](./e2e/docker_swarm/).
+> For more on Sablier with Docker Swarm, see the [Docker Swarm provider](https://sablierapp.dev/providers/docker_swarm/) documentation.
 
 **1. Deploy Sablier with Middleware Configuration**
 
@@ -256,7 +256,7 @@ Deploy Sablier as a service and define all middleware configurations on it:
 
 ```yaml
 sablier:
-  image: sablierapp/sablier:1.10.1
+  image: sablierapp/sablier:1.22.0
   command:
     - start
     - --provider.name=swarm
@@ -334,7 +334,7 @@ whoami:
 - Traefik evicts services from its pool when no endpoints are available. Enable [`allowEmptyServices`](https://doc.traefik.io/traefik/providers/kubernetes-ingress/#allowemptyservices) to prevent this.
 - The blocking strategy is not yet supported due to Traefik's pod IP handling.
 
-Refer to the [Kubernetes E2E test script](./e2e/kubernetes.sh) for a working example.
+See the [Kubernetes provider](https://sablierapp.dev/providers/kubernetes/) documentation, and the [code-server on Kubernetes with Traefik](https://sablierapp.dev/guides/code-server-traefik-kubernetes/) guide for a complete example.
 
 ## Instance names
 
