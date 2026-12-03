@@ -1,19 +1,23 @@
 package sablier_traefik_plugin_test
 
 import (
+	"context"
 	"encoding/json"
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
 	traefik "github.com/sablierapp/sablier-traefik-plugin"
+	"github.com/sablierapp/sablier/client"
 )
 
 var fals bool = false
 var tru bool = true
 
-func TestConfig_BuildRequest(t *testing.T) {
+// TestConfig_BuildParams checks the requests that reach Sablier when the built
+// parameters are sent with the Sablier client.
+func TestConfig_BuildParams(t *testing.T) {
 	type fields struct {
 		SablierURL      string
 		Names           string
@@ -23,10 +27,13 @@ func TestConfig_BuildRequest(t *testing.T) {
 		Blocking        *traefik.BlockingConfiguration
 	}
 	tests := []struct {
-		name    string
-		fields  fields
-		want    *http.Request
-		wantErr bool
+		name   string
+		fields fields
+		// wantDynamic and wantBlocking are the path and query Sablier gets for
+		// each strategy, empty when the strategy is not configured.
+		wantDynamic  string
+		wantBlocking string
+		wantErr      bool
 	}{
 		{
 			name: "dynamic session with required values",
@@ -35,8 +42,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				Names:      "nginx , apache",
 				Dynamic:    &traefik.DynamicConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with default values",
@@ -46,8 +53,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "1m",
 				Dynamic:         &traefik.DynamicConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&session_duration=1m", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&session_duration=1m",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with group",
@@ -57,8 +64,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "1m",
 				Dynamic:         &traefik.DynamicConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&group=default&session_duration=1m", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&group=default&session_duration=1m",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with theme values",
@@ -70,8 +77,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					Theme: "hacker-terminal",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&session_duration=1m&theme=hacker-terminal", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&session_duration=1m&theme=hacker-terminal",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with theme and display name values",
@@ -84,8 +91,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					DisplayName: "Hello World!",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=Hello+World%21&names=nginx&names=apache&session_duration=1m&theme=hacker-terminal", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=Hello+World%21&names=nginx&names=apache&session_duration=1m&theme=hacker-terminal",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with invalid session duration",
@@ -95,7 +102,6 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "invalid",
 				Dynamic:         &traefik.DynamicConfiguration{},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
@@ -108,8 +114,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					RefreshFrequency: "1m",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with invalid refresh frequency",
@@ -121,7 +127,6 @@ func TestConfig_BuildRequest(t *testing.T) {
 					RefreshFrequency: "invalid",
 				},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
@@ -135,8 +140,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					RefreshFrequency: "1m",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m&show_details=true", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m&show_details=true",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session with show details to false",
@@ -149,8 +154,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					RefreshFrequency: "1m",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m&show_details=false", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m&show_details=false",
+			wantErr:     false,
 		},
 		{
 			name: "dynamic session without show details set",
@@ -163,8 +168,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					RefreshFrequency: "1m",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m", nil),
-			wantErr: false,
+			wantDynamic: "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&refresh_frequency=1m&session_duration=1m",
+			wantErr:     false,
 		},
 		{
 			name: "blocking session with required values",
@@ -173,8 +178,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				Names:      "nginx , apache",
 				Blocking:   &traefik.BlockingConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/blocking?names=nginx&names=apache", nil),
-			wantErr: false,
+			wantBlocking: "/api/strategies/blocking?names=nginx&names=apache",
+			wantErr:      false,
 		},
 		{
 			name: "blocking session with default values",
@@ -184,8 +189,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "1m",
 				Blocking:        &traefik.BlockingConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/blocking?names=nginx&names=apache&session_duration=1m", nil),
-			wantErr: false,
+			wantBlocking: "/api/strategies/blocking?names=nginx&names=apache&session_duration=1m",
+			wantErr:      false,
 		},
 		{
 			name: "blocking session with group",
@@ -195,8 +200,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "1m",
 				Blocking:        &traefik.BlockingConfiguration{},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/blocking?group=default&session_duration=1m", nil),
-			wantErr: false,
+			wantBlocking: "/api/strategies/blocking?group=default&session_duration=1m",
+			wantErr:      false,
 		},
 		{
 			name: "blocking session with timeout value",
@@ -208,8 +213,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 					Timeout: "5m",
 				},
 			},
-			want:    createRequest("GET", "http://sablier:10000/api/strategies/blocking?names=nginx&names=apache&session_duration=1m&timeout=5m", nil),
-			wantErr: false,
+			wantBlocking: "/api/strategies/blocking?names=nginx&names=apache&session_duration=1m&timeout=5m",
+			wantErr:      false,
 		},
 		{
 			name: "blocking session with invalid timeout value",
@@ -221,11 +226,10 @@ func TestConfig_BuildRequest(t *testing.T) {
 					Timeout: "invalid",
 				},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
-			name: "both strategies defined",
+			name: "both strategies defined is the auto mode",
 			fields: fields{
 				SablierURL:      "http://sablier:10000",
 				Names:           "nginx , apache",
@@ -233,8 +237,8 @@ func TestConfig_BuildRequest(t *testing.T) {
 				Dynamic:         &traefik.DynamicConfiguration{},
 				Blocking:        &traefik.BlockingConfiguration{},
 			},
-			want:    nil,
-			wantErr: true,
+			wantDynamic:  "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx&names=apache&session_duration=1m",
+			wantBlocking: "/api/strategies/blocking?names=nginx&names=apache&session_duration=1m",
 		},
 		{
 			name: "no names and no group returns error",
@@ -242,7 +246,6 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SablierURL: "http://sablier:10000",
 				Dynamic:    &traefik.DynamicConfiguration{},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
@@ -251,17 +254,16 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SablierURL: "http://sablier:10000",
 				Blocking:   &traefik.BlockingConfiguration{},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
-			name: "no strategy configured returns error",
+			name: "no strategy configured is the auto mode with defaults",
 			fields: fields{
 				SablierURL: "http://sablier:10000",
 				Names:      "nginx",
 			},
-			want:    nil,
-			wantErr: true,
+			wantDynamic:  "/api/strategies/dynamic?display_name=sablier-middleware&names=nginx",
+			wantBlocking: "/api/strategies/blocking?names=nginx",
 		},
 		{
 			name: "empty sablier URL returns error",
@@ -270,7 +272,6 @@ func TestConfig_BuildRequest(t *testing.T) {
 				Names:      "nginx",
 				Dynamic:    &traefik.DynamicConfiguration{},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 		{
@@ -281,7 +282,6 @@ func TestConfig_BuildRequest(t *testing.T) {
 				SessionDuration: "invalid",
 				Blocking:        &traefik.BlockingConfiguration{},
 			},
-			want:    nil,
 			wantErr: true,
 		},
 	}
@@ -296,16 +296,53 @@ func TestConfig_BuildRequest(t *testing.T) {
 				Blocking:        tt.fields.Blocking,
 			}
 
-			got, err := c.BuildRequest("sablier-middleware")
+			dynamic, blocking, err := c.BuildParams("sablier-middleware")
 			if (err != nil) != tt.wantErr {
-				t.Errorf("Config.BuildRequest() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("Config.BuildParams() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
 				return
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Config.BuildRequest() = %v, want %v", got, tt.want)
+
+			gotDynamic, gotBlocking := "", ""
+			if dynamic != nil {
+				gotDynamic = sentRequest(t, func(c *client.Client) (*client.Response, error) {
+					return c.StartDynamic(context.Background(), *dynamic)
+				})
+			}
+			if blocking != nil {
+				gotBlocking = sentRequest(t, func(c *client.Client) (*client.Response, error) {
+					return c.StartBlocking(context.Background(), *blocking)
+				})
+			}
+			if gotDynamic != tt.wantDynamic {
+				t.Errorf("dynamic request = %q, want %q", gotDynamic, tt.wantDynamic)
+			}
+			if gotBlocking != tt.wantBlocking {
+				t.Errorf("blocking request = %q, want %q", gotBlocking, tt.wantBlocking)
 			}
 		})
 	}
+}
+
+// sentRequest returns the path and query of the request that call sends to Sablier.
+func sentRequest(t *testing.T, call func(*client.Client) (*client.Response, error)) string {
+	t.Helper()
+
+	var got string
+	sablier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.RequestURI()
+	}))
+	defer sablier.Close()
+
+	c, err := client.New(sablier.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(c); err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 func TestStringOrStringSlice_UnmarshalJSON(t *testing.T) {
@@ -341,12 +378,4 @@ func TestStringOrStringSlice_UnmarshalJSON(t *testing.T) {
 			}
 		})
 	}
-}
-
-func createRequest(method string, url string, body io.Reader) *http.Request {
-	request, err := http.NewRequest(method, url, body)
-	if err != nil {
-		panic(err)
-	}
-	return request
 }
