@@ -1,7 +1,6 @@
 package sablier_traefik_plugin
 
 import (
-	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -12,22 +11,6 @@ import (
 // The zero value means Go's default transport is used.
 type transportOptions struct {
 	dialTimeout time.Duration
-}
-
-// parseTransportOptions reads the transport settings from config.
-func parseTransportOptions(config *Config) (transportOptions, error) {
-	var opts transportOptions
-	if config.DialTimeout != "" {
-		dialTimeout, err := time.ParseDuration(config.DialTimeout)
-		if err != nil {
-			return opts, fmt.Errorf("error parsing dialTimeout: %v", err)
-		}
-		if dialTimeout <= 0 {
-			return opts, fmt.Errorf("dialTimeout must be positive")
-		}
-		opts.dialTimeout = dialTimeout
-	}
-	return opts, nil
 }
 
 var (
