@@ -149,10 +149,6 @@ func (r *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // there is nothing to send, and flushing the client's writer would commit a
 // 200 that the middleware may still need to replace.
 func (r *responseWriter) Flush() {
-	// DO NOT MERGE: flushing is disabled to check that the SSE test catches it.
-	if true {
-		return
-	}
 	if !r.forwarding {
 		return
 	}
