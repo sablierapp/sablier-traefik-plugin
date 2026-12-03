@@ -3,10 +3,10 @@ package sablier_traefik_plugin
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sablierapp/sablier/client"
 )
 
 // StringOrStringSlice is a []string config field that can be deserialized from
@@ -103,13 +103,14 @@ func (c *Config) prepare() error {
 	return nil
 }
 
-// BuildRequests builds the Sablier request of each configured strategy.
+// BuildParams builds the parameters of the Sablier call of each configured
+// strategy.
 //
 // Configuring both dynamic and blocking, or neither, turns the auto mode on:
 // the middleware then picks one of the two for each incoming request (see
 // pickStrategy), so both are returned. With a single strategy, the other
-// request is nil.
-func (c *Config) BuildRequests(middlewareName string) (dynamic *http.Request, blocking *http.Request, err error) {
+// parameters are nil.
+func (c *Config) BuildParams(middlewareName string) (dynamic *client.StartDynamicParams, blocking *client.StartBlockingParams, err error) {
 	if err := c.prepare(); err != nil {
 		return nil, nil, err
 	}
@@ -124,14 +125,14 @@ func (c *Config) BuildRequests(middlewareName string) (dynamic *http.Request, bl
 	}
 
 	if c.Dynamic != nil {
-		dynamic, err = c.buildDynamicRequest(middlewareName)
+		dynamic, err = c.dynamicParams(middlewareName)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 
 	if c.Blocking != nil {
-		blocking, err = c.buildBlockingRequest()
+		blocking, err = c.blockingParams()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -140,126 +141,79 @@ func (c *Config) BuildRequests(middlewareName string) (dynamic *http.Request, bl
 	return dynamic, blocking, nil
 }
 
-// BuildRequest builds the Sablier request of a single-strategy configuration.
-// Both strategies at once (auto mode) need BuildRequests.
-func (c *Config) BuildRequest(middlewareName string) (*http.Request, error) {
-	if err := c.prepare(); err != nil {
-		return nil, err
+func (c *Config) dynamicParams(middlewareName string) (*client.StartDynamicParams, error) {
+	params := &client.StartDynamicParams{
+		Names: c.names(),
+		Group: optional(c.Group),
+		Theme: optional(c.Dynamic.Theme),
 	}
-
-	if c.Dynamic != nil && c.Blocking != nil {
-		return nil, fmt.Errorf("only supply one strategy: dynamic or blocking, or use BuildRequests for the auto mode")
-	}
-
-	if c.Dynamic != nil {
-		return c.buildDynamicRequest(middlewareName)
-	} else if c.Blocking != nil {
-		return c.buildBlockingRequest()
-	}
-	return nil, fmt.Errorf("no strategy configured")
-}
-
-func (c *Config) buildDynamicRequest(middlewareName string) (*http.Request, error) {
-	if c.Dynamic == nil {
-		return nil, fmt.Errorf("dynamic config is nil")
-	}
-
-	request, err := http.NewRequest("GET", fmt.Sprintf("%s/api/strategies/dynamic", c.SablierURL), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	q := request.URL.Query()
 
 	if c.SessionDuration != "" {
-		_, err = time.ParseDuration(c.SessionDuration)
-
-		if err != nil {
+		if _, err := time.ParseDuration(c.SessionDuration); err != nil {
 			return nil, fmt.Errorf("error parsing dynamic.sessionDuration: %v", err)
 		}
-
-		q.Add("session_duration", c.SessionDuration)
+		params.SessionDuration = optional(c.SessionDuration)
 	}
 
-	for _, name := range c.splittedNames {
-		q.Add("names", name)
+	// The display name defaults to the middleware name.
+	displayName := c.Dynamic.DisplayName
+	if displayName == "" {
+		displayName = middlewareName
 	}
-
-	if c.Group != "" {
-		q.Add("group", c.Group)
-	}
-
-	if c.Dynamic.DisplayName != "" {
-		q.Add("display_name", c.Dynamic.DisplayName)
-	} else {
-		// display name defaults as middleware name
-		q.Add("display_name", middlewareName)
-	}
-
-	if c.Dynamic.Theme != "" {
-		q.Add("theme", c.Dynamic.Theme)
-	}
+	params.DisplayName = &displayName
 
 	if c.Dynamic.RefreshFrequency != "" {
-		_, err := time.ParseDuration(c.Dynamic.RefreshFrequency)
-
-		if err != nil {
+		if _, err := time.ParseDuration(c.Dynamic.RefreshFrequency); err != nil {
 			return nil, fmt.Errorf("error parsing dynamic.refreshFrequency: %v", err)
 		}
-
-		q.Add("refresh_frequency", c.Dynamic.RefreshFrequency)
+		params.RefreshFrequency = optional(c.Dynamic.RefreshFrequency)
 	}
 
 	if c.Dynamic.ShowDetails != nil {
-		q.Add("show_details", strconv.FormatBool(*c.Dynamic.ShowDetails))
+		showDetails := *c.Dynamic.ShowDetails
+		params.ShowDetails = &showDetails
 	}
 
-	request.URL.RawQuery = q.Encode()
-
-	return request, nil
+	return params, nil
 }
 
-func (c *Config) buildBlockingRequest() (*http.Request, error) {
-	if c.Blocking == nil {
-		return nil, fmt.Errorf("blocking config is nil")
+func (c *Config) blockingParams() (*client.StartBlockingParams, error) {
+	params := &client.StartBlockingParams{
+		Names: c.names(),
+		Group: optional(c.Group),
 	}
-
-	request, err := http.NewRequest("GET", fmt.Sprintf("%s/api/strategies/blocking", c.SablierURL), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	q := request.URL.Query()
 
 	if c.SessionDuration != "" {
-		_, err = time.ParseDuration(c.SessionDuration)
-
-		if err != nil {
+		if _, err := time.ParseDuration(c.SessionDuration); err != nil {
 			return nil, fmt.Errorf("error parsing blocking.sessionDuration: %v", err)
 		}
-
-		q.Add("session_duration", c.SessionDuration)
-	}
-
-	for _, name := range c.splittedNames {
-		q.Add("names", name)
-	}
-
-	if c.Group != "" {
-		q.Add("group", c.Group)
+		params.SessionDuration = optional(c.SessionDuration)
 	}
 
 	if c.Blocking.Timeout != "" {
-		_, err := time.ParseDuration(c.Blocking.Timeout)
-
-		if err != nil {
+		if _, err := time.ParseDuration(c.Blocking.Timeout); err != nil {
 			return nil, fmt.Errorf("error parsing blocking.timeout: %v", err)
 		}
-
-		q.Add("timeout", c.Blocking.Timeout)
+		params.Timeout = optional(c.Blocking.Timeout)
 	}
 
-	request.URL.RawQuery = q.Encode()
+	return params, nil
+}
 
-	return request, nil
+// names returns the configured names, or nil when there are none.
+func (c *Config) names() *[]string {
+	if len(c.splittedNames) == 0 {
+		return nil
+	}
+	names := append([]string(nil), c.splittedNames...)
+	return &names
+}
+
+// optional returns a pointer to a copy of value, or nil when value is empty:
+// Sablier applies its defaults only to parameters that are not sent.
+func optional(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }

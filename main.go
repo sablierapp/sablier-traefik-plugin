@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sablierapp/sablier/client"
 )
 
 // statusClientClosedRequest is the status Traefik logs for a request the client
@@ -31,12 +32,14 @@ const statusClientClosedRequest = 499
 var noBackendRedirectDelay = time.Second
 
 type SablierMiddleware struct {
-	client *http.Client
-	// dynamicRequest and blockingRequest are the Sablier requests of the
+	// client is the HTTP client the Sablier client sends its requests with.
+	client  *http.Client
+	sablier *client.Client
+	// dynamicParams and blockingParams are the Sablier parameters of the
 	// configured strategies. One of them is nil unless both strategies are
 	// configured (auto mode).
-	dynamicRequest    *http.Request
-	blockingRequest   *http.Request
+	dynamicParams     *client.StartDynamicParams
+	blockingParams    *client.StartBlockingParams
 	next              http.Handler
 	failOpen          bool
 	ignoreUserAgents  []*regexp.Regexp
@@ -47,15 +50,9 @@ type SablierMiddleware struct {
 
 // New function creates the configuration
 func New(ctx context.Context, next http.Handler, config *Config, name string) (http.Handler, error) {
-	dynamicRequest, blockingRequest, err := config.BuildRequests(name)
+	dynamicParams, blockingParams, err := config.BuildParams(name)
 	if err != nil {
 		return nil, err
-	}
-
-	for _, req := range []*http.Request{dynamicRequest, blockingRequest} {
-		if req != nil {
-			req.Header.Set("User-Agent", "sablier-traefik-plugin/"+Version)
-		}
 	}
 
 	var keepAliveInterval time.Duration
@@ -79,15 +76,24 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
-	client := &http.Client{}
+	httpClient := &http.Client{}
 	if transportOpts != (transportOptions{}) {
-		client.Transport = sharedTransport(transportOpts)
+		httpClient.Transport = sharedTransport(transportOpts)
+	}
+
+	sablier, err := client.New(config.SablierURL,
+		client.WithHTTPClient(httpClient),
+		client.WithUserAgent("sablier-traefik-plugin/"+Version),
+	)
+	if err != nil {
+		return nil, err
 	}
 
 	return &SablierMiddleware{
-		dynamicRequest:    dynamicRequest,
-		blockingRequest:   blockingRequest,
-		client:            client,
+		dynamicParams:     dynamicParams,
+		blockingParams:    blockingParams,
+		client:            httpClient,
+		sablier:           sablier,
 		next:              next,
 		failOpen:          config.FailOpen,
 		ignoreUserAgents:  ignoreUserAgents,
@@ -178,10 +184,9 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		return
 	}
 
-	strategyRequest, blocking := sm.pickStrategy(req)
-	sablierRequest := strategyRequest.Clone(req.Context())
+	blocking := sm.pickStrategy(req)
 
-	resp, err := sm.client.Do(sablierRequest)
+	resp, err := sm.startSession(req.Context(), blocking)
 	if err != nil {
 		if errors.Is(req.Context().Err(), context.Canceled) {
 			// The client went away while Sablier was being asked: nobody reads
@@ -198,16 +203,14 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		return
 	}
 
-	defer closeBody(resp.Body)
-
 	conditonalResponseWriter := newResponseWriter(rw)
 
 	useRedirect := false
 
-	if resp.Header.Get("X-Sablier-Session-Status") == "ready" {
+	if resp.Ready() {
 		// Check if the backend already received request data
 		if sm.keepAliveInterval > 0 {
-			go sm.keepAlive(req.Context(), strategyRequest)
+			go sm.keepAlive(req.Context(), blocking)
 		}
 		trace := &httptrace.ClientTrace{
 			GetConn: func(hostPort string) {
@@ -255,7 +258,7 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		} else {
 			conditonalResponseWriter.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 			conditonalResponseWriter.WriteHeader(resp.StatusCode)
-			_, err := io.Copy(conditonalResponseWriter, resp.Body)
+			_, err := conditonalResponseWriter.Write(resp.Body)
 			if err != nil {
 				http.Error(conditonalResponseWriter, err.Error(), http.StatusInternalServerError)
 			}
@@ -414,19 +417,10 @@ func (sm *SablierMiddleware) matchesIgnoredUserAgent(ua string) bool {
 	return false
 }
 
-// closeBody reads a response from Sablier to the end before closing it, so its
-// connection goes back to the pool for the next request. Go 1.27 does this on
-// Close, but Traefik releases built with older Go don't:
-// https://go.dev/blog/http-connection-reuse
-func closeBody(body io.ReadCloser) {
-	_, _ = io.Copy(io.Discard, body)
-	_ = body.Close()
-}
-
 // keepAlive periodically sends requests to Sablier to renew the session while a
 // long-lived connection (SSE, WebSocket, long-polling) is held open. It stops
 // as soon as ctx is done, i.e. when the client disconnects.
-func (sm *SablierMiddleware) keepAlive(ctx context.Context, strategyRequest *http.Request) {
+func (sm *SablierMiddleware) keepAlive(ctx context.Context, blocking bool) {
 	ticker := time.NewTicker(sm.keepAliveInterval)
 	defer ticker.Stop()
 	for {
@@ -434,31 +428,38 @@ func (sm *SablierMiddleware) keepAlive(ctx context.Context, strategyRequest *htt
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			keepAliveReq := strategyRequest.Clone(context.Background())
-			resp, err := sm.client.Do(keepAliveReq)
-			if err == nil {
-				closeBody(resp.Body)
-			}
+			_, _ = sm.startSession(context.Background(), blocking)
 		}
 	}
 }
 
-// pickStrategy returns the Sablier request to send for req, and whether it is
-// the blocking strategy.
+// startSession asks Sablier for a session with the blocking or the dynamic
+// strategy. The client reads the response to the end, so its connection goes
+// back to the pool for the next request. The error is only for failures to
+// get a response; an error answer from Sablier is a Response.
+func (sm *SablierMiddleware) startSession(ctx context.Context, blocking bool) (*client.Response, error) {
+	if blocking {
+		return sm.sablier.StartBlocking(ctx, *sm.blockingParams)
+	}
+	return sm.sablier.StartDynamic(ctx, *sm.dynamicParams)
+}
+
+// pickStrategy reports whether req gets the blocking strategy rather than the
+// dynamic one.
 //
 // With both strategies configured (auto mode), a browser navigation gets the
 // dynamic waiting page, and everything else is held by the blocking strategy:
 // fetch and XHR calls from a page already open, subresources, WebSockets and
 // clients that are not browsers. None of those can render the waiting page; a
 // script expecting JSON would get HTML instead.
-func (sm *SablierMiddleware) pickStrategy(req *http.Request) (*http.Request, bool) {
-	if sm.dynamicRequest == nil {
-		return sm.blockingRequest, true
+func (sm *SablierMiddleware) pickStrategy(req *http.Request) bool {
+	if sm.dynamicParams == nil {
+		return true
 	}
-	if sm.blockingRequest == nil || isNavigation(req) {
-		return sm.dynamicRequest, false
+	if sm.blockingParams == nil || isNavigation(req) {
+		return false
 	}
-	return sm.blockingRequest, true
+	return true
 }
 
 // isNavigation reports whether req loads a page in a browser.
