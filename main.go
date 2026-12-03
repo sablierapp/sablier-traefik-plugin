@@ -45,6 +45,8 @@ type SablierMiddleware struct {
 	// sessionCache lets requests skip Sablier while the session is known to
 	// be ready; nil when sessionDuration is not set.
 	sessionCache *sessionCache
+	// calls shares the calls to Sablier of concurrent requests.
+	calls *sharedCalls
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
 	// logf logs an error of the middleware in Traefik's logs (see newLogf).
@@ -96,6 +98,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		ignoreUserAgents: ignoreUserAgents,
 		redirectDelay:    noBackendRedirectDelay,
 		logf:             newLogf(name),
+		calls:            &sharedCalls{},
 	}
 
 	if keepAliveInterval > 0 {

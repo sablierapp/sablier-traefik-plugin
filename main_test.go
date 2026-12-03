@@ -408,11 +408,15 @@ func TestSablierMiddleware_ClientGoneWhileAskingSablier(t *testing.T) {
 	for _, failOpen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failOpen=%v", failOpen), func(t *testing.T) {
 			asked := make(chan struct{})
+			// The call to Sablier goes on after the client is gone (see
+			// sharedCalls): the fake Sablier answers when the test ends.
+			testDone := make(chan struct{})
 			slowSablier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(asked)
-				<-r.Context().Done()
+				<-testDone
 			}))
 			defer slowSablier.Close()
+			defer close(testDone)
 
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				t.Error("the backend must not be called for a client that is gone")
