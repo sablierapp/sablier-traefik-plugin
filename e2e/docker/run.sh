@@ -3,6 +3,7 @@
 # and stopped containers, then checks that:
 #   - Traefik loads the plugin on Yaegi v2,
 #   - the dynamic strategy serves the waiting page, then the container,
+#   - once the session is ready, requests skip Sablier, except a hard refresh,
 #   - the blocking strategy waits for the container, then serves it,
 #   - Server-Sent Events reach the client as the backend flushes them, with
 #     both strategies, over HTTP/1.1 and HTTP/2 (issue #71),
@@ -37,16 +38,23 @@ cleanup() {
 trap cleanup EXIT
 
 # request PATH [CURL_ARGS...] sends a browser navigation to PATH and sets
-# $code to the status code and $body to the body.
+# $code to the status code, $body to the body and $headers to the headers.
 request() {
   local path=$1
   shift
-  local file
+  local file header_file
   file=$(mktemp)
-  code=$(curl -sS -o "$file" -w '%{http_code}' --max-time "$TIMEOUT" \
+  header_file=$(mktemp)
+  code=$(curl -sS -o "$file" -D "$header_file" -w '%{http_code}' --max-time "$TIMEOUT" \
     -H 'Accept: text/html' -H 'Sec-Fetch-Mode: navigate' "$@" "$URL$path" || true)
   body=$(cat "$file")
-  rm -f "$file"
+  headers=$(tr -d '\r' <"$header_file")
+  rm -f "$file" "$header_file"
+}
+
+# header NAME prints the value of the NAME header of the last request.
+header() {
+  grep -i "^$1:" <<<"$headers" | head -1 | cut -d: -f2- | sed 's/^ *//' || true
 }
 
 # wait_for PATH TEXT [CURL_ARGS...] waits until the body of PATH contains TEXT.
@@ -107,6 +115,14 @@ wait_for /dynamic "Dynamic E2E"
 
 echo "== Dynamic strategy serves the container once it is started"
 wait_for /dynamic "Hostname:"
+
+echo "== Once the session is ready, requests skip Sablier, except a hard refresh"
+# sessionDuration is 1m: the session stays known to be ready for 6s.
+request /dynamic
+[ "$(header X-Sablier-Session)" = cached ] || { echo "$headers" >&2; fail "a request right after a ready session did not skip Sablier"; }
+request /dynamic -H 'Cache-Control: no-cache' -H 'Pragma: no-cache'
+[ "$(header X-Sablier-Session)" = checked ] || { echo "$headers" >&2; fail "a hard refresh did not ask Sablier"; }
+grep -qF "Hostname:" <<<"$body" || fail "a hard refresh did not reach the container"
 
 echo "== Blocking strategy waits for the container"
 request /blocking
