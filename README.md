@@ -147,7 +147,7 @@ When `sessionDuration` is set, the middleware stops asking Sablier for every req
 - When the backend can no longer be reached, for instance because the container was stopped, the request asks Sablier as usual: the waiting page or a redirect.
 - A request with `Cache-Control: no-cache` always asks Sablier: a hard refresh (Shift + reload, Ctrl + F5), or `curl -H 'Cache-Control: no-cache'`. During a hard refresh, the browser sends it on every resource of the page too: only the page asks Sablier, and its resources, which come after it, keep the cache. A normal reload keeps the cache.
 
-With or without `sessionDuration`, requests that ask Sablier at the same time, for instance a burst before the session is known to be ready, or several `no-cache` requests, share one call per strategy: they all get its answer. A request that goes away stops waiting, and the call is canceled when no request waits for it any more.
+With or without `sessionDuration`, requests that ask Sablier at the same time, for instance a burst before the session is known to be ready, or several `no-cache` requests, share one call per strategy: they all get its answer. A request that goes away stops waiting, and the requests after it start a new call. The call itself goes on: a blocking call nobody waits for stays in Sablier until the session is ready or its timeout elapses.
 
 Each response says whether its request asked Sablier, in the `X-Sablier-Session` header: `checked` when Sablier answered it, `cached` when it skipped Sablier. It shows the cache at work in the browser's developer tools.
 

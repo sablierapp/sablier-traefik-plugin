@@ -76,16 +76,6 @@ func (s *heldSablier) hold() {
 	}
 }
 
-// waiting returns the number of requests waiting for the call in flight for s.
-func (c *sharedCalls) waiting(s strategy) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if f, ok := c.flights[s]; ok {
-		return f.waiting
-	}
-	return 0
-}
-
 var backendReached = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	httptrace.ContextClientTrace(r.Context()).WroteHeaders()
 	_, _ = w.Write([]byte("backend"))
@@ -136,7 +126,7 @@ func TestSharedCalls(t *testing.T) {
 		sm := newSharingMiddleware(t, &Config{SablierURL: sablier.server.URL, Group: "default", Dynamic: &DynamicConfiguration{}})
 
 		wait := serveConcurrently(sm, requests(15, nil))
-		waitUntil(t, func() bool { return sm.calls.waiting(dynamicStrategy) == 15 }, "15 requests wait for the call")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 15 }, "15 requests wait")
 		sablier.release()
 
 		for i, rec := range wait() {
@@ -158,9 +148,7 @@ func TestSharedCalls(t *testing.T) {
 			requests(5, func(r *http.Request) { r.Header.Set("Sec-Fetch-Mode", "cors") })...,
 		)
 		wait := serveConcurrently(sm, reqs)
-		waitUntil(t, func() bool {
-			return sm.calls.waiting(dynamicStrategy) == 5 && sm.calls.waiting(blockingStrategy) == 5
-		}, "5 requests wait for each call")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 10 }, "10 requests wait")
 		sablier.release()
 		wait()
 
@@ -178,7 +166,7 @@ func TestSharedCalls(t *testing.T) {
 
 		sablier.hold()
 		wait := serveConcurrently(sm, requests(15, func(r *http.Request) { r.Header.Set("Cache-Control", "no-cache") }))
-		waitUntil(t, func() bool { return sm.calls.waiting(dynamicStrategy) == 15 }, "15 requests wait for the call")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 15 }, "15 requests wait")
 		sablier.release()
 		wait()
 
@@ -195,9 +183,9 @@ func TestSharedCalls(t *testing.T) {
 		leaving := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
 		// The request that goes away is the one that started the call.
 		waitLeaving := serveConcurrently(sm, []*http.Request{leaving})
-		waitUntil(t, func() bool { return sm.calls.waiting(dynamicStrategy) == 1 }, "the first request waits")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 1 }, "the first request waits")
 		waitOthers := serveConcurrently(sm, requests(3, nil))
-		waitUntil(t, func() bool { return sm.calls.waiting(dynamicStrategy) == 4 }, "4 requests wait")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 4 }, "4 requests wait")
 
 		cancel()
 		if rec := waitLeaving()[0]; rec.Code != statusClientClosedRequest {
@@ -214,7 +202,7 @@ func TestSharedCalls(t *testing.T) {
 		}
 	})
 
-	t.Run("the call is canceled when no request waits any more", func(t *testing.T) {
+	t.Run("when no request waits any more, the call goes on and the next request makes a new one", func(t *testing.T) {
 		sablier := newHeldSablier(t)
 		sm := newSharingMiddleware(t, &Config{SablierURL: sablier.server.URL, Group: "default", Blocking: &BlockingConfiguration{}})
 
@@ -224,13 +212,24 @@ func TestSharedCalls(t *testing.T) {
 			reqs[i] = reqs[i].WithContext(ctx)
 		}
 		wait := serveConcurrently(sm, reqs)
-		waitUntil(t, func() bool { return sm.calls.waiting(blockingStrategy) == 3 }, "3 requests wait")
+		waitUntil(t, func() bool { return sm.calls.waiting.Load() == 3 }, "3 requests wait")
 		cancel()
-		wait()
+		for i, rec := range wait() {
+			if rec.Code != statusClientClosedRequest {
+				t.Errorf("request %d got %d, want %d", i, rec.Code, statusClientClosedRequest)
+			}
+		}
 
-		waitUntil(t, func() bool { return sablier.canceled.Load() == 1 }, "Sablier sees the call canceled")
-		if got := sm.calls.waiting(blockingStrategy); got != 0 {
-			t.Errorf("%d requests still wait, want none", got)
+		// The call nobody waits for is still held in Sablier: a new request
+		// does not wait for it, in case Sablier never answers it.
+		wait = serveConcurrently(sm, requests(1, nil))
+		waitUntil(t, func() bool { return sablier.blocking.Load() == 2 }, "the new request makes a new call")
+		sablier.release()
+		if rec := wait()[0]; rec.Body.String() != "backend" {
+			t.Errorf("the new request got %q, want the backend", rec.Body.String())
+		}
+		if got := sablier.canceled.Load(); got != 0 {
+			t.Errorf("Sablier saw %d calls canceled, want 0: the call goes on", got)
 		}
 	})
 

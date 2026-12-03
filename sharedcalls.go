@@ -2,9 +2,11 @@ package sablier_traefik_plugin
 
 import (
 	"context"
-	"sync"
+	"strconv"
+	"sync/atomic"
 
 	"github.com/sablierapp/sablier/client"
+	"golang.org/x/sync/singleflight"
 )
 
 // sharedCalls lets the requests of a middleware share their calls to Sablier:
@@ -18,87 +20,40 @@ import (
 // request that comes after a call ended starts a new one: it gets a fresh
 // answer.
 type sharedCalls struct {
-	mu      sync.Mutex
-	flights map[strategy]*flight
-}
-
-// flight is a call to Sablier in progress, and the requests waiting for it.
-type flight struct {
-	done chan struct{}
-	resp *client.Response
-	err  error
-
-	// cancel stops the call; waiting is the number of requests waiting for
-	// its answer. Both are guarded by sharedCalls.mu.
-	cancel  context.CancelFunc
-	waiting int
-}
-
-func newSharedCalls() *sharedCalls {
-	return &sharedCalls{flights: map[strategy]*flight{}}
+	group singleflight.Group
+	// waiting counts the requests waiting for an answer.
+	waiting atomic.Int32
 }
 
 // do returns the answer of call for the strategy s: the one of the call in
 // flight, or of a new call.
 //
 // The call does not depend on the request that started it: when that client
-// goes away, the other requests still get the answer. Each request can go
-// away on its own: do then returns ctx's error. When no request waits any
-// more, the call is canceled, so that a blocking call nobody waits for does
-// not stay held in Sablier.
+// goes away, the other requests still get the answer, and the call goes on
+// even when no request waits any more. A blocking call nobody waits for then
+// stays in Sablier until the session is ready or its timeout elapses.
+//
+// Each request can go away on its own: do then returns ctx's error. The next
+// requests then start a new call instead of waiting for that one, so that a
+// call Sablier never answers does not hold every request that comes after.
 func (c *sharedCalls) do(ctx context.Context, s strategy, call func(context.Context) (*client.Response, error)) (*client.Response, error) {
-	c.mu.Lock()
-	f, ok := c.flights[s]
-	if !ok {
-		// Keep the values of ctx (tracing), not its cancellation.
-		callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		f = &flight{done: make(chan struct{}), cancel: cancel}
-		c.flights[s] = f
-		go c.run(s, f, callCtx, call)
-	}
-	f.waiting++
-	c.mu.Unlock()
+	key := strconv.Itoa(int(s))
+	// Keep the values of ctx (tracing), not its cancellation.
+	callCtx := context.WithoutCancel(ctx)
+
+	c.waiting.Add(1)
+	defer c.waiting.Add(-1)
+
+	results := c.group.DoChan(key, func() (any, error) {
+		return call(callCtx)
+	})
 
 	select {
-	case <-f.done:
-		c.leave(s, f)
-		return f.resp, f.err
+	case result := <-results:
+		resp, _ := result.Val.(*client.Response)
+		return resp, result.Err
 	case <-ctx.Done():
-		c.leave(s, f)
+		c.group.Forget(key)
 		return nil, ctx.Err()
-	}
-}
-
-func (c *sharedCalls) run(s strategy, f *flight, ctx context.Context, call func(context.Context) (*client.Response, error)) {
-	resp, err := call(ctx)
-
-	c.mu.Lock()
-	if c.flights[s] == f {
-		delete(c.flights, s)
-	}
-	f.resp, f.err = resp, err
-	close(f.done)
-	c.mu.Unlock()
-	f.cancel()
-}
-
-// leave counts one request less waiting for f, and cancels f when it was the
-// last one and the call is still in progress.
-func (c *sharedCalls) leave(s strategy, f *flight) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	f.waiting--
-	if f.waiting > 0 {
-		return
-	}
-	select {
-	case <-f.done:
-	default:
-		// Nobody waits for the answer any more: stop the call, and let the
-		// next request start a new one.
-		f.cancel()
-		if c.flights[s] == f {
-			delete(c.flights, s)
-		}
 	}
 }

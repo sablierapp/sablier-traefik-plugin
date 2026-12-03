@@ -1,2 +1,4 @@
 github.com/sablierapp/sablier/client v0.1.0 h1:RoJVL803TOD3gK1YWuMjBGyqDAewK2GG2NW2mUko+XQ=
 github.com/sablierapp/sablier/client v0.1.0/go.mod h1:FYKNZMXcoBaQdpbC6bvE6q2eG6qZ5w+zXRWqaD84r3w=
+golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
+golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
