@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Integration test: starts Traefik with the plugin of this repository, Sablier
-# and two stopped whoami containers, then checks that:
+# and stopped containers, then checks that:
 #   - Traefik loads the plugin on Yaegi v2,
 #   - the dynamic strategy serves the waiting page, then the container,
-#   - the blocking strategy waits for the container, then serves it.
+#   - the blocking strategy waits for the container, then serves it,
+#   - Server-Sent Events reach the client as the backend flushes them, with
+#     both strategies, over HTTP/1.1 and HTTP/2 (issue #71).
 #
 # Set TRAEFIK_IMAGE to test another Traefik image (default: traefik:v3.8.0).
 set -euo pipefail
@@ -33,37 +35,61 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# get PATH prints the status code and stores the body in $body.
-get() {
+# request PATH [CURL_ARGS...] sends a browser navigation to PATH and sets
+# $code to the status code and $body to the body.
+request() {
+  local path=$1
+  shift
   local file
   file=$(mktemp)
-  local code
   code=$(curl -sS -o "$file" -w '%{http_code}' --max-time "$TIMEOUT" \
-    -H 'Accept: text/html' -H 'Sec-Fetch-Mode: navigate' "$URL$1" || true)
+    -H 'Accept: text/html' -H 'Sec-Fetch-Mode: navigate' "$@" "$URL$path" || true)
   body=$(cat "$file")
   rm -f "$file"
-  echo "$code"
 }
 
-# wait_for PATH TEXT waits until the body of PATH contains TEXT.
+# wait_for PATH TEXT [CURL_ARGS...] waits until the body of PATH contains TEXT.
 wait_for() {
+  local path=$1 text=$2
+  shift 2
   local deadline=$((SECONDS + TIMEOUT))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    get "$1" >/dev/null
-    if grep -qF "$2" <<<"$body"; then
+    request "$path" "$@"
+    if grep -qF "$text" <<<"$body"; then
       return 0
     fi
     sleep 1
   done
-  echo "last body of $1:" >&2
+  echo "last body of $path:" >&2
   echo "$body" >&2
-  fail "$1 did not return \"$2\" within ${TIMEOUT}s"
+  fail "$path did not return \"$text\" within ${TIMEOUT}s"
+}
+
+# check_stream HOST [CURL_ARGS...] reads /sse on HOST for a few seconds and
+# fails unless the events arrived while the stream was still open. The backend
+# sends one small event per second: a response held back until a buffer fills
+# or the stream ends would bring none in that time.
+check_stream() {
+  local host=$1
+  shift
+  local seconds=5 want=3
+  local events
+  events=$(curl -sS -N --max-time "$seconds" -H "Host: $host" \
+    -H 'Accept: text/event-stream' "$@" "$URL/sse" 2>/dev/null || true)
+  local count
+  count=$(grep -c '^data:' <<<"$events" || true)
+  if [ "$count" -lt "$want" ]; then
+    echo "received from $host in ${seconds}s:" >&2
+    echo "$events" >&2
+    fail "$host $*: $count events in ${seconds}s, want at least $want"
+  fi
+  echo "   $host $*: $count events in ${seconds}s"
 }
 
 echo "== Starting the stack"
 compose up -d --quiet-pull
-# Sablier starts the whoami containers on demand.
-compose stop dynamic blocking
+# Sablier starts the containers on demand.
+compose stop dynamic blocking stream
 
 echo "== Traefik loads the plugin on Yaegi v2"
 deadline=$((SECONDS + TIMEOUT))
@@ -82,7 +108,7 @@ echo "== Dynamic strategy serves the container once it is started"
 wait_for /dynamic "Hostname:"
 
 echo "== Blocking strategy waits for the container"
-code=$(get /blocking)
+request /blocking
 case "$code" in
   # Traefik may not route to the started container yet, then the plugin redirects.
   200 | 302) ;;
@@ -90,5 +116,12 @@ case "$code" in
 esac
 [ "$(compose ps --status running --quiet blocking)" != "" ] || fail "the blocking container is not running"
 wait_for /blocking "Hostname:"
+
+echo "== Server-Sent Events are streamed as the backend flushes them"
+wait_for / "Mimic says hello!" -H 'Host: stream-blocking.localhost'
+for host in stream-blocking.localhost stream-dynamic.localhost; do
+  check_stream "$host"
+  check_stream "$host" --http2-prior-knowledge
+done
 
 echo "PASS"
