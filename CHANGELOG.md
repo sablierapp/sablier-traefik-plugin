@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.6.0](https://github.com/sablierapp/sablier-traefik-plugin/compare/v1.5.1...v1.6.0) (2026-12-03)
+
+
+### Features
+
+* renew sessions with one poke per middleware ([#88](https://github.com/sablierapp/sablier-traefik-plugin/issues/88)) ([01dba38](https://github.com/sablierapp/sablier-traefik-plugin/commit/01dba388d814f4331ff4b6d68c53b0779dde385b))
+* run the plugin on Yaegi v2 with Traefik v3.8 ([#83](https://github.com/sablierapp/sablier-traefik-plugin/issues/83)) ([efbd09a](https://github.com/sablierapp/sablier-traefik-plugin/commit/efbd09a5fd6a3b15ee589e8938d6b2bbe2329a10))
+
+
+### Bug Fixes
+
+* log errors in Traefik's logs instead of sending them to clients ([#90](https://github.com/sablierapp/sablier-traefik-plugin/issues/90)) ([215724d](https://github.com/sablierapp/sablier-traefik-plugin/commit/215724dfe15381bb777959c77203329c0d695eb8))
+* refuse a configuration with both names and group ([#89](https://github.com/sablierapp/sablier-traefik-plugin/issues/89)) ([4b05c95](https://github.com/sablierapp/sablier-traefik-plugin/commit/4b05c958bed83428887f95d55b79e558bf6de160))
+
+
+### Performance Improvements
+
+* keep connections to Sablier open between requests ([#95](https://github.com/sablierapp/sablier-traefik-plugin/issues/95)) ([2a9a56c](https://github.com/sablierapp/sablier-traefik-plugin/commit/2a9a56c510d3d82577980b41adc5699610283fa8))
+* share the calls to Sablier of concurrent requests ([#97](https://github.com/sablierapp/sablier-traefik-plugin/issues/97)) ([8a21a61](https://github.com/sablierapp/sablier-traefik-plugin/commit/8a21a61c89ca9e5842f40cc8532316efd6b6627b))
+* skip Sablier while the session is known to be ready ([#96](https://github.com/sablierapp/sablier-traefik-plugin/issues/96)) ([e0a7bef](https://github.com/sablierapp/sablier-traefik-plugin/commit/e0a7bef30e2a17c3762b1a8a1106d0e41b5e3b59))
+
+
+### Code Refactoring
+
+* call Sablier with the Sablier Go client ([#85](https://github.com/sablierapp/sablier-traefik-plugin/issues/85)) ([7a6bb5c](https://github.com/sablierapp/sablier-traefik-plugin/commit/7a6bb5cdfc71790bc84e455438bc349fe139f628))
+* parse every option in Config, and name the strategies ([#92](https://github.com/sablierapp/sablier-traefik-plugin/issues/92)) ([2c0b188](https://github.com/sablierapp/sablier-traefik-plugin/commit/2c0b1888c69d1eafedf947d1358123a493eb4d29))
+* return early from ServeHTTP and split main.go by job ([#87](https://github.com/sablierapp/sablier-traefik-plugin/issues/87)) ([bede4f3](https://github.com/sablierapp/sablier-traefik-plugin/commit/bede4f3478c7efa3ed2b9a9589a17aa3388aaa1b))
+
+
+### Tests
+
+* check that Server-Sent Events are streamed through the plugin ([#86](https://github.com/sablierapp/sablier-traefik-plugin/issues/86)) ([28dc628](https://github.com/sablierapp/sablier-traefik-plugin/commit/28dc6284895d5ab5ab570fbe0d9231c19525f946))
+
+
+### Chores
+
+* check gofmt in the lint ([#93](https://github.com/sablierapp/sablier-traefik-plugin/issues/93)) ([dc07d63](https://github.com/sablierapp/sablier-traefik-plugin/commit/dc07d6310542f5eaace27b6a70ca106ac079f8b9))
+* remove the e2e folders copied from the Sablier repository ([#91](https://github.com/sablierapp/sablier-traefik-plugin/issues/91)) ([28cbc5e](https://github.com/sablierapp/sablier-traefik-plugin/commit/28cbc5eb987afb9469ae4fa138389685b0e6d7c0))
+
 ## [1.5.1](https://github.com/sablierapp/sablier-traefik-plugin/compare/v1.5.0...v1.5.1) (2026-11-25)
 
 
