@@ -138,6 +138,16 @@ This fixes single-page apps such as Grafana or Home Assistant behind Sablier. Wi
 
 A request is a navigation when its `Sec-Fetch-Mode` header is `navigate`. Every current browser sends that header (Chrome 76+, Firefox 90+, Safari 16.4+). Without it, a `GET` whose `Accept` header asks for `text/html` counts as a navigation. `keepAliveInterval` renews the session of long-lived connections with Sablier's `poke` endpoint, whatever the strategy that let them through.
 
+### Errors and logs
+
+The plugin writes its errors to Traefik's logs, at the error level, each line starting with the middleware name (`sablier middleware "<name>": …`):
+
+- **Sablier unreachable**: the client gets `HTTP 500` with the body `Sablier is unreachable`, or the request is passed through with `failOpen`. The log has the full error, which names Sablier's URL.
+- **Error answer from Sablier**, such as a group that does not exist (404) or a blocking timeout (504): the client gets Sablier's answer, and the log has its status and detail.
+- **Failed keep-alive**: the log says why, including when Sablier is older than v1.17.0 and has no `poke` endpoint.
+
+A configuration with both `names` and `group` is refused when Traefik loads it: Sablier rejects every request that has both.
+
 ## Usage
 
 The plugin can be configured in different ways depending on your deployment context:

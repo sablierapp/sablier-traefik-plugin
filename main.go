@@ -43,6 +43,8 @@ type SablierMiddleware struct {
 	keepAlive *keepAlive
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
+	// logf logs an error of the middleware in Traefik's logs (see newLogf).
+	logf func(format string, args ...any)
 }
 
 // New function creates the configuration
@@ -86,11 +88,22 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
+	logf := newLogf(name)
+
 	var sessionKeepAlive *keepAlive
 	if keepAliveInterval > 0 {
 		pokeParams := *config.pokeParams()
 		sessionKeepAlive = newKeepAlive(keepAliveInterval, func(ctx context.Context) {
-			_, _ = sablier.StartPoke(ctx, pokeParams)
+			resp, err := sablier.StartPoke(ctx, pokeParams)
+			switch {
+			case err != nil:
+				logf("keep-alive: cannot reach Sablier: %v", err)
+			case resp.StatusCode == http.StatusNotFound && resp.Problem() == nil:
+				// The route itself is missing, not a group or an instance.
+				logf("keep-alive: Sablier answered %s: keepAliveInterval needs Sablier v1.17.0 or later", describeError(resp))
+			case resp.StatusCode >= http.StatusBadRequest:
+				logf("keep-alive: Sablier answered %s", describeError(resp))
+			}
 		})
 	}
 
@@ -104,6 +117,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		ignoreUserAgents: ignoreUserAgents,
 		keepAlive:        sessionKeepAlive,
 		redirectDelay:    noBackendRedirectDelay,
+		logf:             logf,
 	}, nil
 }
 
@@ -125,6 +139,9 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 
 	// Not ready: the waiting page, the blocking timeout, or an error from Sablier.
 	if !resp.Ready() {
+		if resp.StatusCode >= http.StatusBadRequest {
+			sm.logf("Sablier answered %s", describeError(resp))
+		}
 		writeSablierResponse(rw, resp)
 		return
 	}
@@ -165,9 +182,13 @@ func (sm *SablierMiddleware) sablierUnreachable(rw http.ResponseWriter, req *htt
 		// closed, not as a server error that would count against Sablier.
 		rw.WriteHeader(statusClientClosedRequest)
 	case sm.failOpen:
+		sm.logf("cannot reach Sablier, passing the request through (failOpen): %v", err)
 		sm.next.ServeHTTP(rw, req)
 	default:
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		// The error names Sablier's internal URL and the group or names:
+		// it goes to Traefik's logs, not to the client.
+		sm.logf("cannot reach Sablier: %v", err)
+		http.Error(rw, "Sablier is unreachable", http.StatusInternalServerError)
 	}
 }
 

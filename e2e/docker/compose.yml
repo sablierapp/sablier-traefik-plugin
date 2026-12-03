@@ -42,6 +42,14 @@ services:
       - traefik.http.middlewares.dynamic.plugin.sablier.sessionDuration=1m
       - traefik.http.middlewares.dynamic.plugin.sablier.dynamic.displayName=Dynamic E2E
       - traefik.http.middlewares.dynamic.plugin.sablier.dynamic.refreshFrequency=1s
+      # A middleware whose group does not exist: Sablier answers 404, and the
+      # plugin logs it in Traefik's logs.
+      - traefik.http.routers.missing.rule=PathPrefix(`/missing`)
+      - traefik.http.routers.missing.middlewares=missing
+      - traefik.http.routers.missing.service=dynamic
+      - traefik.http.middlewares.missing.plugin.sablier.sablierUrl=http://sablier:10000
+      - traefik.http.middlewares.missing.plugin.sablier.group=does-not-exist
+      - traefik.http.middlewares.missing.plugin.sablier.blocking.timeout=5s
 
   blocking:
     image: traefik/whoami:v1.12.0
