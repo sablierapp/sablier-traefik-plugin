@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// transportOptions holds the settings that need a custom HTTP transport to Sablier.
-// The zero value means Go's default transport is used.
+// transportOptions holds the settings of an HTTP transport to Sablier. The zero
+// value is Go's default transport, tuned for Sablier (see sharedTransport).
 type transportOptions struct {
 	dialTimeout time.Duration
 }
@@ -18,7 +18,8 @@ var (
 	sharedTransports   = map[transportOptions]*http.Transport{}
 )
 
-// sharedTransport returns a copy of http.DefaultTransport with opts applied.
+// sharedTransport returns a copy of http.DefaultTransport with opts applied,
+// that keeps its connections to Sablier open between requests.
 //
 // Transports are shared per set of options because Traefik calls New for every middleware
 // on each configuration reload, and a transport per call would leave its idle
@@ -32,6 +33,12 @@ func sharedTransport(opts transportOptions) *http.Transport {
 	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+
+	// Go keeps 2 idle connections per host by default, and every request of
+	// the middleware goes to one host, Sablier: past 2 concurrent requests,
+	// each connection was closed after use and a new one opened for the next
+	// call. Any of the idle connections the transport keeps may be to Sablier.
+	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
 
 	// dialTimeout bounds only connection setup. Without it a connection to an unreachable
 	// Sablier address waits for the default 30s dial timeout. Requests can still take long,
