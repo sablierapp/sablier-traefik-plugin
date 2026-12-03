@@ -212,6 +212,32 @@ func (c *Config) blockingParams() (*client.StartBlockingParams, error) {
 	return params, nil
 }
 
+// keepAliveInterval returns the keepAliveInterval option, 0 when it is not set.
+func (c *Config) keepAliveInterval() (time.Duration, error) {
+	return positiveDuration("keepAliveInterval", c.KeepAliveInterval)
+}
+
+// dialTimeout returns the dialTimeout option, 0 when it is not set.
+func (c *Config) dialTimeout() (time.Duration, error) {
+	return positiveDuration("dialTimeout", c.DialTimeout)
+}
+
+// positiveDuration parses the value of an optional duration option that must
+// be positive. It returns 0 when value is empty.
+func positiveDuration(option, value string) (time.Duration, error) {
+	if value == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("error parsing %s: %v", option, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s must be positive", option)
+	}
+	return d, nil
+}
+
 // pokeParams builds the parameters of the poke call that renews the session
 // of a long-lived connection (see keepAlive). It renews the same session as the
 // strategies, without waiting or rendering a page. Call it after BuildParams,

@@ -3,7 +3,6 @@ package sablier_traefik_plugin
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"regexp"
 	"time"
@@ -54,15 +53,14 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
-	var keepAliveInterval time.Duration
-	if config.KeepAliveInterval != "" {
-		keepAliveInterval, err = time.ParseDuration(config.KeepAliveInterval)
-		if err != nil {
-			return nil, fmt.Errorf("error parsing keepAliveInterval: %v", err)
-		}
-		if keepAliveInterval <= 0 {
-			return nil, fmt.Errorf("keepAliveInterval must be positive")
-		}
+	keepAliveInterval, err := config.keepAliveInterval()
+	if err != nil {
+		return nil, err
+	}
+
+	dialTimeout, err := config.dialTimeout()
+	if err != nil {
+		return nil, err
 	}
 
 	ignoreUserAgents, err := compileIgnoreUserAgents(config.IgnoreUserAgent)
@@ -70,11 +68,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
-	transportOpts, err := parseTransportOptions(config)
-	if err != nil {
-		return nil, err
-	}
-
+	transportOpts := transportOptions{dialTimeout: dialTimeout}
 	httpClient := &http.Client{}
 	if transportOpts != (transportOptions{}) {
 		httpClient.Transport = sharedTransport(transportOpts)
@@ -130,8 +124,8 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		return
 	}
 
-	blocking := sm.pickStrategy(req)
-	resp, err := sm.startSession(req.Context(), blocking)
+	strategy := sm.pickStrategy(req)
+	resp, err := sm.startSession(req.Context(), strategy)
 	if err != nil {
 		sm.sablierUnreachable(rw, req, err)
 		return
@@ -157,7 +151,7 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 
 	// Sablier says ready, but Traefik has no backend server for this request
 	// yet. The dynamic page refreshes until it has one.
-	if !blocking {
+	if strategy == dynamicStrategy {
 		writeSablierResponse(rw, resp)
 		return
 	}
