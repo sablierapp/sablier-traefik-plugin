@@ -1,0 +1,6 @@
+version: "2"
+
+formatters:
+  enable:
+    # Fail the lint on code that is not gofmt-formatted.
+    - gofmt

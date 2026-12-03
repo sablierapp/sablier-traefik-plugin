@@ -184,9 +184,9 @@ func TestSablierMiddleware_ServeHTTP(t *testing.T) {
 
 				}),
 				Config: &Config{
-					Names:            "nginx",
-					SessionDuration:  "1m",
-					Dynamic:          &DynamicConfiguration{},
+					Names:           "nginx",
+					SessionDuration: "1m",
+					Dynamic:         &DynamicConfiguration{},
 					IgnoreUserAgent: []string{"curl"},
 				},
 				Headers: &map[string]string{
@@ -211,9 +211,9 @@ func TestSablierMiddleware_ServeHTTP(t *testing.T) {
 
 				}),
 				Config: &Config{
-					Names:            "nginx",
-					SessionDuration:  "1m",
-					Dynamic:          &DynamicConfiguration{},
+					Names:           "nginx",
+					SessionDuration: "1m",
+					Dynamic:         &DynamicConfiguration{},
 					IgnoreUserAgent: []string{"curl"},
 				},
 				Headers: &map[string]string{
@@ -941,10 +941,10 @@ func TestSablierMiddleware_IgnoreUserAgent(t *testing.T) {
 
 	baseConfig := func(sablierURL string, patterns []string) *Config {
 		return &Config{
-			SablierURL:       sablierURL,
-			Names:            "nginx",
-			SessionDuration:  "1m",
-			Dynamic:          &DynamicConfiguration{},
+			SablierURL:      sablierURL,
+			Names:           "nginx",
+			SessionDuration: "1m",
+			Dynamic:         &DynamicConfiguration{},
 			IgnoreUserAgent: patterns,
 		}
 	}
