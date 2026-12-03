@@ -221,10 +221,10 @@ func TestAutoStrategy_SingleStrategyIsUnchanged(t *testing.T) {
 	}
 }
 
-// A long-lived connection renews its session with the strategy that let it
-// through: a WebSocket held by the blocking strategy must not renew through the
-// dynamic one, which answers with an HTML page.
-func TestAutoStrategy_KeepAliveRenewsWithChosenStrategy(t *testing.T) {
+// A long-lived connection renews its session with poke, whatever the strategy
+// that let it through: poke renews the session without waiting or rendering
+// the dynamic waiting page.
+func TestAutoStrategy_KeepAliveRenewsWithPoke(t *testing.T) {
 	sablier := newAutoSablier(t, "ready")
 	config := autoConfig(sablier.server.URL)
 	config.KeepAliveInterval = "10ms"
@@ -268,9 +268,12 @@ func TestAutoStrategy_KeepAliveRenewsWithChosenStrategy(t *testing.T) {
 
 	sablier.mu.Lock()
 	defer sablier.mu.Unlock()
-	for i, p := range sablier.paths {
-		if !strings.HasPrefix(p, "/api/strategies/blocking?") {
-			t.Errorf("request %d to Sablier was %q, want the blocking strategy", i, p)
+	if p := sablier.paths[0]; !strings.HasPrefix(p, "/api/strategies/blocking?") {
+		t.Errorf("first request to Sablier was %q, want the blocking strategy", p)
+	}
+	for i, p := range sablier.paths[1:] {
+		if p != "/api/strategies/poke?group=grafana&session_duration=15m" {
+			t.Errorf("keep-alive %d to Sablier was %q, want poke with the group and session duration", i+1, p)
 		}
 	}
 }

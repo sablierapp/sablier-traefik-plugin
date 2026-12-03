@@ -56,11 +56,12 @@ type Config struct {
 	Names           string `yaml:"names"`
 	Group           string `yaml:"group"`
 	SessionDuration string `yaml:"sessionDuration"`
-	// KeepAliveInterval is how often Sablier is asked again to renew the
-	// session while a long-lived connection (SSE, WebSocket, long-polling) is
-	// held. With the Docker provider, Sablier's activity tracking is
-	// recommended instead: it renews the session from the container's own
-	// traffic (https://sablierapp.dev/features/activity/).
+	// KeepAliveInterval is how often the session is renewed, with Sablier's
+	// poke endpoint, while long-lived connections (SSE, WebSocket,
+	// long-polling) are open (see keepAlive). With the Docker provider,
+	// Sablier's activity tracking is recommended instead: it renews the
+	// session from the container's own traffic
+	// (https://sablierapp.dev/features/activity/).
 	KeepAliveInterval string `yaml:"keepAliveInterval"`
 	FailOpen          bool   `yaml:"failOpen"`
 	DialTimeout       string `yaml:"dialTimeout"`
@@ -203,6 +204,18 @@ func (c *Config) blockingParams() (*client.StartBlockingParams, error) {
 	}
 
 	return params, nil
+}
+
+// pokeParams builds the parameters of the poke call that renews the session
+// of a long-lived connection (see keepAlive). It renews the same session as the
+// strategies, without waiting or rendering a page. Call it after BuildParams,
+// which validates the configuration.
+func (c *Config) pokeParams() *client.StartPokeParams {
+	return &client.StartPokeParams{
+		Names:           c.names(),
+		Group:           optional(c.Group),
+		SessionDuration: optional(c.SessionDuration),
+	}
 }
 
 // names returns the configured names, or nil when there are none.
