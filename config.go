@@ -69,6 +69,10 @@ type Config struct {
 	Dynamic           *DynamicConfiguration  `yaml:"dynamic"`
 	Blocking          *BlockingConfiguration `yaml:"blocking"`
 	IgnoreUserAgent   StringOrStringSlice    `yaml:"ignoreUserAgent" json:"ignoreUserAgent"`
+	// Events turns on the events endpoint: the middleware answers the paths
+	// that end with /.sablier/events with a stream of the session's state
+	// (see serveEvents).
+	Events bool `yaml:"events"`
 }
 
 func CreateConfig() *Config {

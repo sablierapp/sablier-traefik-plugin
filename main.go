@@ -47,6 +47,12 @@ type SablierMiddleware struct {
 	sessionCache *sessionCache
 	// calls shares the calls to Sablier of concurrent requests.
 	calls *sharedCalls
+	// events turns on the events endpoint (see serveEvents), which
+	// subscribes with eventsParams and only sends the details of the
+	// instances with showDetails.
+	events       bool
+	eventsParams *client.StreamInstanceEventsParams
+	showDetails  bool
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
 	// logf logs an error of the middleware in Traefik's logs (see newLogf).
@@ -99,6 +105,9 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		redirectDelay:    noBackendRedirectDelay,
 		logf:             newLogf(name),
 		calls:            &sharedCalls{},
+		events:           config.Events,
+		eventsParams:     config.eventsParams(),
+		showDetails:      config.Dynamic != nil && config.Dynamic.ShowDetails != nil && *config.Dynamic.ShowDetails,
 	}
 
 	if keepAliveInterval > 0 {
@@ -122,6 +131,11 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 	if sm.matchesIgnoredUserAgent(req.Header.Get("User-Agent")) {
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write([]byte("request with user agent ignored as configured"))
+		return
+	}
+
+	if sm.isEventsRequest(req) {
+		sm.serveEvents(rw, req)
 		return
 	}
 
