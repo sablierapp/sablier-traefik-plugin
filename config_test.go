@@ -241,6 +241,16 @@ func TestConfig_BuildParams(t *testing.T) {
 			wantBlocking: "/api/strategies/blocking?names=nginx&names=apache&session_duration=1m",
 		},
 		{
+			name: "names and group returns error",
+			fields: fields{
+				SablierURL: "http://sablier:10000",
+				Names:      "nginx",
+				Group:      "default",
+				Dynamic:    &traefik.DynamicConfiguration{},
+			},
+			wantErr: true,
+		},
+		{
 			name: "no names and no group returns error",
 			fields: fields{
 				SablierURL: "http://sablier:10000",

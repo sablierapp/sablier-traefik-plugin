@@ -106,6 +106,12 @@ func (c *Config) prepare() error {
 		return fmt.Errorf("you must specify at least one name or a group")
 	}
 
+	// Sablier refuses a request with both (since v1.8.3), so every request of
+	// the middleware would fail.
+	if len(c.splittedNames) > 0 && len(c.Group) > 0 {
+		return fmt.Errorf("names and group cannot be combined: set only one of them")
+	}
+
 	return nil
 }
 
