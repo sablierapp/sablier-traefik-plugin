@@ -37,9 +37,14 @@ type SablierMiddleware struct {
 	next             http.Handler
 	failOpen         bool
 	ignoreUserAgents []*regexp.Regexp
+	// pokeParams are the parameters of the poke calls that renew the session.
+	pokeParams *client.StartPokeParams
 	// keepAlive renews the session while connections are held open; nil when
 	// keepAliveInterval is not set.
 	keepAlive *keepAlive
+	// sessionCache lets requests skip Sablier while the session is known to
+	// be ready; nil when sessionDuration is not set.
+	sessionCache *sessionCache
 	// redirectDelay is noBackendRedirectDelay, kept per middleware for tests.
 	redirectDelay time.Duration
 	// logf logs an error of the middleware in Traefik's logs (see newLogf).
@@ -80,37 +85,32 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 		return nil, err
 	}
 
-	logf := newLogf(name)
-
-	var sessionKeepAlive *keepAlive
-	if keepAliveInterval > 0 {
-		pokeParams := *config.pokeParams()
-		sessionKeepAlive = newKeepAlive(keepAliveInterval, func(ctx context.Context) {
-			resp, err := sablier.StartPoke(ctx, pokeParams)
-			switch {
-			case err != nil:
-				logf("keep-alive: cannot reach Sablier: %v", err)
-			case resp.StatusCode == http.StatusNotFound && resp.Problem() == nil:
-				// The route itself is missing, not a group or an instance.
-				logf("keep-alive: Sablier answered %s: keepAliveInterval needs Sablier v1.17.0 or later", describeError(resp))
-			case resp.StatusCode >= http.StatusBadRequest:
-				logf("keep-alive: Sablier answered %s", describeError(resp))
-			}
-		})
-	}
-
-	return &SablierMiddleware{
+	sm := &SablierMiddleware{
 		dynamicParams:    dynamicParams,
 		blockingParams:   blockingParams,
+		pokeParams:       config.pokeParams(),
 		client:           httpClient,
 		sablier:          sablier,
 		next:             next,
 		failOpen:         config.FailOpen,
 		ignoreUserAgents: ignoreUserAgents,
-		keepAlive:        sessionKeepAlive,
 		redirectDelay:    noBackendRedirectDelay,
-		logf:             logf,
-	}, nil
+		logf:             newLogf(name),
+	}
+
+	if keepAliveInterval > 0 {
+		sm.keepAlive = newKeepAlive(keepAliveInterval, func(ctx context.Context) {
+			sm.poke(ctx, "keep-alive", "keepAliveInterval")
+		})
+	}
+
+	if window := config.sessionCacheWindow(); window > 0 {
+		sm.sessionCache = newSessionCache(window, func(ctx context.Context) (bool, bool) {
+			return sm.poke(ctx, "session cache", "skipping Sablier while the session is ready")
+		})
+	}
+
+	return sm, nil
 }
 
 // ServeHTTP asks Sablier for a session, then serves the backend once Sablier
@@ -123,11 +123,36 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 	}
 
 	strategy := sm.pickStrategy(req)
+
+	// The session is known to be ready: skip Sablier (see sessionCache),
+	// unless a hard refresh asks for a fresh answer.
+	if sm.sessionCache.ready() && !bypassesCache(req) {
+		sm.sessionCache.renewIfDue()
+		rw.Header().Set(sessionHeader, sessionCached)
+		if sm.serve(rw, req) {
+			return
+		}
+		// The backend can no longer be reached: ask Sablier, without trying
+		// the backend again.
+		sm.sessionCache.forget()
+		rw.Header().Del(sessionHeader)
+		sm.askSablier(rw, req, strategy, false)
+		return
+	}
+
+	sm.askSablier(rw, req, strategy, true)
+}
+
+// askSablier asks Sablier for a session, then serves the backend once Sablier
+// says it is ready, unless tryBackend is false: the request already found no
+// backend server. Each outcome returns as soon as it is known.
+func (sm *SablierMiddleware) askSablier(rw http.ResponseWriter, req *http.Request, strategy strategy, tryBackend bool) {
 	resp, err := sm.startSession(req.Context(), strategy)
 	if err != nil {
 		sm.sablierUnreachable(rw, req, err)
 		return
 	}
+	rw.Header().Set(sessionHeader, sessionChecked)
 
 	// Not ready: the waiting page, the blocking timeout, or an error from Sablier.
 	if !resp.Ready() {
@@ -138,13 +163,14 @@ func (sm *SablierMiddleware) ServeHTTP(rw http.ResponseWriter, req *http.Request
 		return
 	}
 
-	// The backend may hold the connection open (SSE, WebSocket): serveBackend
-	// returns when it closes, and keepAlive renews the session until then.
-	release := sm.keepAlive.hold()
-	served := sm.serveBackend(rw, req)
-	release()
-	if served {
-		return
+	if tryBackend {
+		// From now on, other requests skip Sablier, also while this one holds
+		// a long-lived connection (SSE, WebSocket).
+		sm.sessionCache.confirmed()
+		if sm.serve(rw, req) {
+			return
+		}
+		sm.sessionCache.forget()
 	}
 
 	// Sablier says ready, but Traefik has no backend server for this request
@@ -182,6 +208,16 @@ func (sm *SablierMiddleware) sablierUnreachable(rw http.ResponseWriter, req *htt
 		sm.logf("cannot reach Sablier: %v", err)
 		http.Error(rw, "Sablier is unreachable", http.StatusInternalServerError)
 	}
+}
+
+// serve passes req to the backend, and reports whether it reached a backend
+// server. The backend may hold the connection open (SSE, WebSocket):
+// serveBackend returns when it closes, and keepAlive renews the session until
+// then.
+func (sm *SablierMiddleware) serve(rw http.ResponseWriter, req *http.Request) bool {
+	release := sm.keepAlive.hold()
+	defer release()
+	return sm.serveBackend(rw, req)
 }
 
 // serveBackend passes req to the next handler and reports whether it reached

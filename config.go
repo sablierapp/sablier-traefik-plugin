@@ -212,6 +212,23 @@ func (c *Config) blockingParams() (*client.StartBlockingParams, error) {
 	return params, nil
 }
 
+// sessionCacheWindow returns how long requests skip Sablier once the session
+// is known to be ready (see sessionCache): a fraction of sessionDuration, so
+// that the session is renewed long before it expires. It is 0, no cache,
+// when sessionDuration is not set: the plugin does not know the duration
+// Sablier then applies. Call it after BuildParams, which validates
+// sessionDuration.
+func (c *Config) sessionCacheWindow() time.Duration {
+	if c.SessionDuration == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(c.SessionDuration)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d / sessionCacheFraction
+}
+
 // keepAliveInterval returns the keepAliveInterval option, 0 when it is not set.
 func (c *Config) keepAliveInterval() (time.Duration, error) {
 	return positiveDuration("keepAliveInterval", c.KeepAliveInterval)

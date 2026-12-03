@@ -96,7 +96,7 @@ http:
 | `sablierUrl`      | string   | Yes      | `http://sablier:10000` | URL of the Sablier server API (must be reachable from Traefik)                      |
 | `group`           | string   | One of `group` or `names` | -     | Group of instances to start, from the `sablier.group` label. Preferred over `names`. |
 | `names`           | string   | One of `group` or `names` | -     | Comma-separated [instance names](#instance-names) to start, e.g. `whoami,nginx`. Cannot be combined with `group`. |
-| `sessionDuration` | duration | No       | -                      | Duration to keep instances running after the last request (e.g., `1m`, `30s`, `2h`) |
+| `sessionDuration` | duration | No       | -                      | Duration to keep instances running after the last request (e.g., `1m`, `30s`, `2h`). When set, it also turns on the [session cache](#session-cache). |
 | `keepAliveInterval` | duration | No     | -                      | How often the session is renewed while long-lived connections (SSE, WebSocket, long-polling) are open through the middleware. The plugin calls Sablier's `poke` endpoint once per interval for the whole middleware, however many connections are open; this needs Sablier v1.17.0 or later. Should be shorter than `sessionDuration`. Disabled when omitted. With the Docker provider, Sablier's [activity tracking](https://sablierapp.dev/features/activity/) is recommended instead: it renews the session from the container's own traffic. |
 | `failOpen`        | boolean  | No       | `false`                | Pass requests through to the backend when Sablier is unreachable instead of returning `HTTP 500`. |
 | `dialTimeout`     | duration | No       | `30s` (Go default)     | Maximum time to open a connection to Sablier. When it expires, the request fails with `HTTP 500`, or is passed through with `failOpen`. Only connecting is limited, not the request itself, so blocking requests can still wait longer. |
@@ -137,6 +137,19 @@ This fixes single-page apps such as Grafana or Home Assistant behind Sablier. Wi
 ```
 
 A request is a navigation when its `Sec-Fetch-Mode` header is `navigate`. Every current browser sends that header (Chrome 76+, Firefox 90+, Safari 16.4+). Without it, a `GET` whose `Accept` header asks for `text/html` counts as a navigation. `keepAliveInterval` renews the session of long-lived connections with Sablier's `poke` endpoint, whatever the strategy that let them through.
+
+### Session cache
+
+When `sessionDuration` is set, the middleware stops asking Sablier for every request once the session is ready:
+
+- Once Sablier says the session is ready, the requests of the next `sessionDuration / 10` (6s for `1m`) go straight to the backend, without waiting for Sablier, also while a long-lived connection (SSE, WebSocket) is open.
+- Halfway through that window, a request renews the session in the background with Sablier's `poke` endpoint, which starts a new window while the session stays ready. While requests flow, the session is renewed far more often than it expires; without requests, it expires as before.
+- When the backend can no longer be reached, for instance because the container was stopped, the request asks Sablier as usual: the waiting page or a redirect.
+- A request with `Cache-Control: no-cache` always asks Sablier: a hard refresh (Shift + reload, Ctrl + F5), or `curl -H 'Cache-Control: no-cache'`. During a hard refresh, the browser sends it on every resource of the page too: only the page asks Sablier, and its resources, which come after it, keep the cache. A normal reload keeps the cache.
+
+Each response says whether its request asked Sablier, in the `X-Sablier-Session` header: `checked` when Sablier answered it, `cached` when it skipped Sablier. It shows the cache at work in the browser's developer tools.
+
+The renewal needs Sablier v1.17.0 or later. With an older Sablier, the cache turns itself off, with one line in Traefik's logs, and every request asks Sablier. Without `sessionDuration`, there is no cache: the plugin does not know the duration Sablier then applies.
 
 ### Errors and logs
 

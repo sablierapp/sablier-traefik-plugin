@@ -140,7 +140,9 @@ func TestAutoStrategy_PicksStrategyPerRequest(t *testing.T) {
 }
 
 func TestAutoStrategy_KeepsEachStrategyParameters(t *testing.T) {
-	sablier := newAutoSablier(t, "ready")
+	// Not ready, so that each request asks Sablier: a ready session would let
+	// the second request skip Sablier (see sessionCache).
+	sablier := newAutoSablier(t, "not-ready")
 	sm, err := New(context.Background(), reachedBackend, autoConfig(sablier.server.URL), "grafana-auto")
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
