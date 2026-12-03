@@ -106,6 +106,7 @@ http:
 | `dynamic.refreshFrequency` | duration | No       | Server default  | How often the waiting page checks if instances are ready                |
 | `blocking.timeout` | duration | No       | -       | Maximum time to wait for instances to become ready |
 | `ignoreUserAgent` | string or string\[\] | No     | -        | List of [Go regexp](https://pkg.go.dev/regexp/syntax) patterns. Requests whose `User-Agent` matches any pattern receive an immediate `HTTP 200` without waking the container. Can be specified as a YAML list (preferred) or as a single string (backward-compatible). Patterns are case-sensitive unless the `(?i)` flag is used. |
+| `events`          | boolean  | No       | `false`                | Answers the paths that end with `/.sablier/events` with a stream of the session's state, for a waiting page. See [Events endpoint](#events-endpoint). |
 
 The middleware uses the strategy whose options you set: `dynamic`, `blocking`, or both. When it sets neither, it uses the **auto mode** below with the defaults of both strategies, so a `group` (or `names`) is all a middleware needs:
 
@@ -152,6 +153,28 @@ With or without `sessionDuration`, requests that ask Sablier at the same time, f
 Each response says whether its request asked Sablier, in the `X-Sablier-Session` header: `checked` when Sablier answered it, `cached` when it skipped Sablier. It shows the cache at work in the browser's developer tools.
 
 The renewal needs Sablier v1.17.0 or later. With an older Sablier, the cache turns itself off, with one line in Traefik's logs, and every request asks Sablier. Without `sessionDuration`, there is no cache: the plugin does not know the duration Sablier then applies.
+
+### Events endpoint
+
+With `events: true`, the middleware answers every path that ends with `/.sablier/events` with a [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) stream of the session's state. A waiting page can open it relative to its own URL (`new EventSource(".sablier/events")`), so it goes through the same router, whatever its rule. Such requests never reach the backend.
+
+```
+event: status
+data: {"ready":false,"instances":[{"name":"whoami","status":"not-ready"}]}
+
+event: status
+data: {"ready":true,"instances":[{"name":"whoami","status":"ready"}]}
+
+event: ready
+data: {}
+```
+
+- The stream sends the state when it opens, then again each time Sablier reports a change of the middleware's instances, and at least every 15 seconds, until the session is ready: it then sends `ready` and ends. The page can reload on `ready`.
+- Opening the stream starts the session, or renews it, as a request to the waiting page does.
+- `instances` is only sent with `dynamic.showDetails: true`, as on the waiting page. Nothing else of Sablier's instance details reaches the browser.
+- When the stream ends before the session is ready, the browser reconnects after 3 seconds.
+
+It needs Sablier v1.17.0 or later (`poke`). Before v1.19.0, Sablier does not filter its events by group or names: the stream still works, and asks Sablier again on the events of other instances too. Sablier's waiting pages do not use it yet.
 
 ### Errors and logs
 
