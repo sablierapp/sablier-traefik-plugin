@@ -293,7 +293,7 @@ Enable the Swarm provider with empty services support:
 
 ```yaml
 traefik:
-  image: traefik:v3.8.0
+  image: traefik:v3.8.3
   command:
     - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
     - --experimental.plugins.sablier.version=v1.6.0 # x-release-please-version
