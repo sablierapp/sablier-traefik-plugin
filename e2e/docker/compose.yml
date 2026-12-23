@@ -93,3 +93,4 @@ services:
       - traefik.http.middlewares.stream-dynamic.plugin.sablier.group=stream
       - traefik.http.middlewares.stream-dynamic.plugin.sablier.sessionDuration=1m
       - traefik.http.middlewares.stream-dynamic.plugin.sablier.dynamic.displayName=Stream E2E
+      - traefik.http.middlewares.stream-dynamic.plugin.sablier.events=true
