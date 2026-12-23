@@ -1,7 +1,6 @@
 <!-- omit in toc -->
 # Traefik Sablier Plugin
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/sablierapp/sablier-traefik-plugin)](https://goreportcard.com/report/github.com/sablierapp/sablier-traefik-plugin)
 [![Discord](https://img.shields.io/discord/1298488955947454464?logo=discord&logoColor=5865F2&cacheSeconds=1&link=http%3A%2F%2F)](https://discord.gg/Gpz5ha8WWx)
 
 <img src="./docs/assets/img/traefik.png" alt="traefik" width="200" align="right" />
