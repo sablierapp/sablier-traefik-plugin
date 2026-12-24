@@ -4,7 +4,7 @@ name: sablier-traefik-plugin-e2e
 
 services:
   traefik:
-    image: ${TRAEFIK_IMAGE:-traefik:v3.8.0}
+    image: ${TRAEFIK_IMAGE:-traefik:v3.8.3}
     command:
       # Debug logs show which Yaegi version loads the plugin.
       - --log.level=DEBUG

@@ -9,7 +9,7 @@
 #     both strategies, over HTTP/1.1 and HTTP/2 (issue #71),
 #   - an error answer from Sablier is forwarded, and logged in Traefik's logs.
 #
-# Set TRAEFIK_IMAGE to test another Traefik image (default: traefik:v3.8.0).
+# Set TRAEFIK_IMAGE to test another Traefik image (default: traefik:v3.8.3).
 set -euo pipefail
 
 cd "$(dirname "$0")"
