@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.1](https://github.com/sablierapp/sablier-traefik-plugin/compare/v1.6.0...v1.6.1) (2026-12-24)
+
+
+### Documentation
+
+* remove the retired Go Report Card badge ([#103](https://github.com/sablierapp/sablier-traefik-plugin/issues/103)) ([5eaddd7](https://github.com/sablierapp/sablier-traefik-plugin/commit/5eaddd78b10fc34bb042b82f4a2072197d6580b8))
+
+
+### Chores
+
+* **deps:** bump googleapis/release-please-action from 5.0.0 to 5.0.3 ([#100](https://github.com/sablierapp/sablier-traefik-plugin/issues/100)) ([59c30b3](https://github.com/sablierapp/sablier-traefik-plugin/commit/59c30b3b845ae5aa5d43acf975eb7d7d7e91b0c0))
+
 ## [1.6.0](https://github.com/sablierapp/sablier-traefik-plugin/compare/v1.5.1...v1.6.0) (2026-12-03)
 
 

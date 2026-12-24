@@ -38,14 +38,14 @@ experimental:
   plugins:
     sablier:
       moduleName: "github.com/sablierapp/sablier-traefik-plugin"
-      version: "v1.6.0"
+      version: "v1.6.1"
 ```
 
 Or using CLI arguments:
 
 ```yaml
 --experimental.plugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
---experimental.plugins.sablier.version=v1.6.0
+--experimental.plugins.sablier.version=v1.6.1
 ```
 <!-- x-release-please-end -->
 
@@ -296,7 +296,7 @@ traefik:
   image: traefik:v3.8.3
   command:
     - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
-    - --experimental.plugins.sablier.version=v1.6.0 # x-release-please-version
+    - --experimental.plugins.sablier.version=v1.6.1 # x-release-please-version
     - --entryPoints.http.address=:80
     - --providers.swarm=true
     - --providers.swarm.refreshSeconds=1
