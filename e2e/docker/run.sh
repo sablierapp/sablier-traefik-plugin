@@ -4,6 +4,7 @@
 #   - Traefik loads the plugin on Yaegi v2,
 #   - the dynamic strategy serves the waiting page, then the container,
 #   - once the session is ready, requests skip Sablier, except a hard refresh,
+#   - the events endpoint streams the session state until it is ready,
 #   - the blocking strategy waits for the container, then serves it,
 #   - Server-Sent Events reach the client as the backend flushes them, with
 #     both strategies, over HTTP/1.1 and HTTP/2 (issue #71),
@@ -133,6 +134,12 @@ case "$code" in
 esac
 [ "$(compose ps --status running --quiet blocking)" != "" ] || fail "the blocking container is not running"
 wait_for /blocking "Hostname:"
+
+echo "== The events endpoint streams the session state until it is ready"
+# The stream container is stopped: the stream starts it, and ends once ready.
+events=$(curl -sS -N --max-time "$TIMEOUT" -H 'Host: stream-dynamic.localhost'   -H 'Accept: text/event-stream' "$URL/.sablier/events" 2>&1 || true)
+echo "$events" | grep '^data:' | sed 's/^/   /' || true
+grep -qF 'event: ready' <<<"$events" || { echo "$events" >&2; fail "the events stream did not send ready"; }
 
 echo "== Server-Sent Events are streamed as the backend flushes them"
 wait_for / "Mimic says hello!" -H 'Host: stream-blocking.localhost'
